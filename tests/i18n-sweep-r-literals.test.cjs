@@ -76,7 +76,7 @@ async function deviceFixture() {
   // fixture seeds the adapter the application itself reads.
   s.app.monitoringApi.device = {
     record: {
-      asset: { id: '5a1e0c10-0001-4f10-9a10-000000000001', name: 'Nodo sin sede', quickCode: '', category: '', image: '', site: '' },
+      asset: { id: '5a1e0c10-0001-4f10-9a10-000000000001', name: 'Nodo sin sede', quickCode: 'RACK-01', category: '', image: '', site: 'Sede Central' },
       status: 'up',
       config: { profileCategory: '' },
       provenance: { source: 'prometheus', period: { preset: '24h' } },
@@ -177,18 +177,23 @@ test('the transfer picker names a missing site in the active locale', async () =
   }
 });
 
-test('the monitoring device header names a missing site in the active locale', async () => {
+test('the monitoring device header names the device by its code and place', async () => {
   const { s, root, unmount } = await deviceFixture();
   try {
+    // The header is built from the record -- code, category and site -- and
+    // never prints the internal identifier. The no-site fallback belongs to
+    // the table row, not to the device header.
     await inLocale(s, 'es', () => {
       const sub = byClass(root, 'page-sub')[0];
       assert.ok(sub, 'the device subtitle is rendered');
-      assert.match(textContent(sub), /Sin sede/, 'the Spanish fallback is shown');
+      assert.match(textContent(sub), /RACK-01/, 'the code names the device');
+      assert.match(textContent(sub), /Sede Central/, 'the site names the place');
+      assert.doesNotMatch(textContent(sub), /5a1e0c10/, 'the internal identifier is never printed');
     });
     await inLocale(s, 'en', () => {
       const sub = byClass(root, 'page-sub')[0];
-      assert.match(textContent(sub), /No site/, 'the English fallback is shown');
-      assert.doesNotMatch(textContent(sub), /Sin sede/, 'no Spanish fallback leaks');
+      assert.match(textContent(sub), /RACK-01/, 'the data reads the same in English');
+      assert.doesNotMatch(textContent(sub), /Sin sede/, 'no Spanish copy leaks');
     });
     assert.deepEqual(s.errors, []);
   } finally {

@@ -23,9 +23,9 @@ function maintenance(c, plans, locale) {
 test('known maintenance states render the catalog label in both locales', () => {
   const { c } = setup();
   const es = maintenance(c, PLANS, 'es');
-  assert.deepEqual(es.map(row => row.statusMeta.label), ['Vencido', 'Próximos', 'Pendiente']);
+  assert.deepEqual(es.map(row => row.statusMeta.label), ['Vencido', 'Programado', 'Pendiente']);
   const en = maintenance(c, PLANS, 'en');
-  assert.deepEqual(en.map(row => row.statusMeta.label), ['Overdue', 'Upcoming', 'Pending']);
+  assert.deepEqual(en.map(row => row.statusMeta.label), ['Overdue', 'Scheduled', 'Pending']);
   c.ItsmI18n.setLocale('es');
 });
 

@@ -7,6 +7,8 @@
 
   const E = window.AssetReportEngine;
   const LABEL = window.AssetLabelEngine;
+  // A long identifier never reaches the screen whole: the first 8 characters
+  // identify a row without exposing the full UUID.
 
   // The job state ids stay stable; only their rendered label is translated. The
   // key is resolved on every render so a hot language switch updates the table.
@@ -161,6 +163,7 @@
         previewStale: true,
         previewScale: 1,
         previewFrameHeight: PREVIEW_VIEWPORT_PX,
+        previewTimer: null,
         previewObserver: null,
         previewDisposed: false
       };
@@ -264,11 +267,35 @@
       },
       jobDocuments() {
         return this.activeJob ? this.activeJob.documents : [];
+      },
+      pickerItems() {
+        // Every row the server returned is listed: hiding the ones it cannot
+        // select would make the page count disagree with the table.
+        return this.selection.items || [];
+      },
+      rangeFrom() {
+        return this.selection.total ? this.selection.offset + 1 : 0;
+      },
+      rangeTo() {
+        const shown = (this.selection.items || []).length;
+        return Math.min(this.selection.total, this.selection.offset + shown);
       }
     },
     watch: {
       'previewState.html'() {
         this.$nextTick(this.observePreview);
+      },
+      previewStale(value) {
+        if (value) this.schedulePreview();
+      },
+      composition() {
+        this.schedulePreview();
+      },
+      group() {
+        this.schedulePreview();
+      },
+      output() {
+        this.schedulePreview();
       }
     },
     created() {
@@ -282,10 +309,15 @@
       // the browser can run after this point: both must find a disposed
       // component instead of re-observing a torn-down preview.
       this.previewDisposed = true;
+      if (this.previewTimer) clearTimeout(this.previewTimer);
+      this.previewTimer = null;
       if (this.previewObserver) this.previewObserver.disconnect();
       this.previewObserver = null;
     },
     methods: {
+      selectable(asset) {
+        return !!asset && !!asset.id;
+      },
       /* The report keeps its printed page layout: the document is composed for
        * a fixed page width, so a narrower preview viewport reflows the print
        * table and pushes its right-hand columns out of reach. Fit the page that
@@ -344,7 +376,17 @@
         return value || tr('ui.reports.job_none');
       },
       outputLabel(value) {
-        return OUTPUT_LABELS[value] || value;
+        return OUTPUT_LABELS[value] || value || '';
+      },
+      formatLabel(document) {
+        // The mime string is a wire detail; a person reads the format name.
+        const mime = String((document && document.mime) || '');
+        const name = String((document && document.name) || '');
+        const extension = name.indexOf('.') === -1 ? '' : name.split('.').pop().toUpperCase();
+        if (mime === 'application/pdf' || extension === 'PDF') return 'PDF';
+        if (mime === 'text/csv' || extension === 'CSV') return 'CSV';
+        if (mime.indexOf('spreadsheetml') !== -1 || extension === 'XLSX') return 'Excel';
+        return extension;
       },
       date(value) {
         return formatDate(value);
@@ -358,6 +400,19 @@
         await Promise.all(tasks);
         this.pickInitialTemplate();
         this.app.phase9LoadJobs();
+        // Entering the screen already shows the document: the preview is not a
+        // second step the person has to discover.
+        this.schedulePreview(0);
+      },
+      schedulePreview(delay) {
+        if (this.previewDisposed) return;
+        if (this.previewTimer) clearTimeout(this.previewTimer);
+        this.previewTimer = null;
+        if (!this.selectedCount) return;
+        this.previewTimer = setTimeout(() => {
+          this.previewTimer = null;
+          if (!this.previewDisposed) this.previewReport();
+        }, typeof delay === 'number' ? delay : 450);
       },
       pickInitialTemplate() {
         const context = this.app.documentContext || {};
@@ -398,6 +453,19 @@
         this.composition = 'consolidated';
         this.editor = true;
         this.previewStale = true;
+        void this.focusEditor();
+      },
+      toggleEditor() {
+        this.editor = !this.editor;
+        if (this.editor) void this.focusEditor();
+      },
+      focusEditor() {
+        return this.$nextTick(() => {
+          const panel = this.$refs.editorPanel;
+          if (panel && typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'start', behavior: 'smooth' });
+          const field = this.$refs.editorName;
+          if (field && typeof field.focus === 'function') field.focus({ preventScroll: true });
+        });
       },
       toggleField(key) {
         if (!this.draft) return;
@@ -531,6 +599,7 @@
         const template = this.requestTemplate();
         return {
           family: this.family,
+          locale: window.ItsmI18n ? window.ItsmI18n.activeLocale : '',
           templateId: template ? null : (this.templateId || null),
           template: template,
           assetIds: this.explicit ? this.ids.slice() : [],
@@ -545,6 +614,7 @@
       },
       async previewReport() {
         this.error = '';
+        if (!this.selectedCount) return;
         if (!this.draft) {
           this.error = tr('ui.reports.error_select_template_preview');
           return;
@@ -588,9 +658,7 @@
       <section class="page reports-page" data-od-id="reports-center">
         <header class="page-head">
           <div>
-            <p class="eyebrow">{{ $t('ui.reports.eyebrow') }}</p>
             <h1>{{ $t('ui.nav.reports') }}</h1>
-
           </div>
         </header>
 
@@ -606,7 +674,7 @@
             <button v-for="familyOption in familyOptions" :key="familyOption.id" type="button" class="doc-family"
                     :class="{ active: familyOption.id === family }" @click="chooseFamily(familyOption.id)">
               <span class="doc-family__number">0{{ familyOptions.indexOf(familyOption) + 1 }}</span>
-              <span><strong>{{ familyOption.label }}</strong><small>{{ familyOption.description }}</small></span>
+              <span><strong>{{ familyOption.label }}</strong></span>
               <app-icon name="arrow-up-right"></app-icon>
             </button>
           </div>
@@ -630,7 +698,7 @@
                 </select>
               </label>
               <div class="doc-inline">
-                <button type="button" class="text-button" @click="editor = !editor">{{ editor ? $t('ui.reports.hide_editor') : $t('ui.reports.edit_composition') }}</button>
+                <button type="button" class="text-button" @click="toggleEditor">{{ editor ? $t('ui.reports.hide_editor') : $t('ui.reports.edit_composition') }}</button>
                 <button type="button" class="text-button" @click="newTemplate">{{ $t('ui.reports.new_template') }}</button>
               </div>
               <p v-if="!templates.length && !state.templates.loading" class="doc-help">{{ $t('ui.reports.no_templates') }}</p>
@@ -638,6 +706,18 @@
               <hr class="doc-rule">
               <label class="doc-field">{{ $t('ui.reports.field_search') }}
                 <input type="search" v-model="filters.search" :placeholder="$t('ui.reports.search_placeholder')" @input="scheduleSelection">
+              </label>
+              <label class="doc-field">{{ $t('ui.shell.filter_site') }}
+                <select v-model="filters.siteId" @change="reloadSelection">
+                  <option value="">{{ $t('ui.reports.option_all_f') }}</option>
+                  <option v-for="site in siteOptions" :key="site.id" :value="site.id">{{ site.label }}</option>
+                </select>
+              </label>
+              <label class="doc-field">{{ $t('ui.shell.filter_location') }}
+                <select v-model="filters.locationId" @change="reloadSelection">
+                  <option value="">{{ $t('ui.reports.option_all_f') }}</option>
+                  <option v-for="location in locationOptions" :key="location.id" :value="location.id">{{ location.name }}</option>
+                </select>
               </label>
               <div class="doc-form-grid">
                 <label class="doc-field">{{ $t('ui.shell.filter_category') }}
@@ -650,18 +730,6 @@
                   <select v-model="filters.status" @change="reloadSelection">
                     <option value="">{{ $t('ui.reports.option_all_m') }}</option>
                     <option v-for="status in statusOptions" :key="status.value" :value="status.value">{{ status.label }}</option>
-                  </select>
-                </label>
-                <label class="doc-field">{{ $t('ui.shell.filter_site') }}
-                  <select v-model="filters.siteId" @change="reloadSelection">
-                    <option value="">{{ $t('ui.reports.option_all_f') }}</option>
-                    <option v-for="site in siteOptions" :key="site.id" :value="site.id">{{ site.label }}</option>
-                  </select>
-                </label>
-                <label class="doc-field">{{ $t('ui.shell.filter_location') }}
-                  <select v-model="filters.locationId" @change="reloadSelection">
-                    <option value="">{{ $t('ui.reports.option_all_f') }}</option>
-                    <option v-for="location in locationOptions" :key="location.id" :value="location.id">{{ location.name }}</option>
                   </select>
                 </label>
                 <label class="doc-field">{{ $t('ui.reports.field_responsible') }}
@@ -697,8 +765,7 @@
               <hr class="doc-rule">
               <div class="doc-section-label">
                 <strong>{{ $t('ui.reports.selected_assets', { count: selectedCount }) }}</strong>
-                <span class="mono" v-if="!explicit">{{ $t('ui.reports.all_results') }}</span>
-                <span class="mono" v-else>{{ $t('ui.reports.manual_selection') }}</span>
+                <span class="mono">{{ explicit ? $t('ui.reports.manual_selection') : $t('ui.reports.selection_auto') }}</span>
               </div>
               <div class="doc-inline">
                 <button type="button" class="text-button" @click="selectAllMatching">{{ $t('ui.reports.all_results') }}</button>
@@ -706,13 +773,16 @@
                 <button type="button" class="text-button" @click="clearSelection">{{ $t('ui.reports.clear_selection') }}</button>
               </div>
 
+              <p v-if="pickerItems.length" class="doc-help">{{ $t('ui.reports.page_range', { from: rangeFrom, to: rangeTo, total: selection.total }) }}</p>
               <div class="doc-asset-picker" aria-live="polite">
                 <p v-if="selection.loading" class="doc-help">{{ $t('ui.reports.loading_assets') }}</p>
                 <p v-else-if="selection.error" class="doc-error" role="alert">{{ selection.error }}</p>
-                <p v-else-if="!selection.items.length" class="doc-help">{{ $t('ui.reports.no_assets') }}</p>
-                <label v-for="asset in selection.items" :key="asset.id">
-                  <input type="checkbox" :checked="rowSelected(asset)" @change="toggle(asset)">
-                  <span><strong>{{ asset.name }}</strong><small class="mono">{{ asset.id }} · {{ asset.code || asset.quickCode }}</small></span>
+                <p v-else-if="!pickerItems.length" class="doc-help">{{ $t('ui.reports.no_assets') }}</p>
+                <label v-for="(asset, index) in pickerItems" :key="asset.id || index">
+                  <input v-if="selectable(asset)" type="checkbox" :checked="rowSelected(asset)" @change="toggle(asset)">
+                  <span v-else class="mono" aria-hidden="true">—</span>
+                  <span><strong>{{ asset.name }}</strong><small v-if="asset.code || asset.quickCode" class="mono">{{ asset.code || asset.quickCode }}</small></span>
+                  <small v-if="!selectable(asset)" class="doc-help">{{ $t('ui.reports.row_unselectable') }}</small>
                 </label>
               </div>
               <div class="doc-inline">
@@ -745,20 +815,20 @@
                 <div>
                   <p class="eyebrow">{{ $t('ui.reports.step_preview') }}</p>
                   <h2>{{ draft ? draft.name : $t('ui.reports.no_template') }}</h2>
-                  <p>{{ $t('ui.reports.selection_summary', { count: selectedCount, document: composition === 'individual' ? $t('ui.reports.doc_per_asset') : $t('ui.reports.doc_consolidated'), output: outputLabel(output) }) }}</p>
+                  <p v-if="selectedCount">{{ $t('ui.reports.selection_summary', { count: selectedCount, document: composition === 'individual' ? $t('ui.reports.doc_per_asset') : $t('ui.reports.doc_consolidated'), output: outputLabel(output) }) }}</p>
                 </div>
-                <button type="button" class="btn btn--secondary" :disabled="previewState.loading || !draft" @click="previewReport">
-                  <app-icon name="eye"></app-icon>{{ previewState.loading ? $t('ui.reports.preparing') : $t('ui.reports.refresh_preview') }}
+                <button type="button" class="btn btn--secondary" :disabled="previewState.loading || !draft || !selectedCount" @click="previewReport">
+                  <app-icon name="eye"></app-icon>{{ previewState.loading && !previewState.html ? $t('ui.reports.preparing') : $t('ui.reports.refresh_preview') }}
                 </button>
               </header>
 
-              <div v-if="editor && draft" class="doc-editor">
+              <div v-if="editor && draft" ref="editorPanel" class="doc-editor">
                 <div class="doc-editor__head">
                   <div><h3>{{ $t('ui.reports.editor_title') }}</h3></div>
                   <span class="mono">v{{ draft.version }}</span>
                 </div>
                 <div class="doc-form-grid">
-                  <label class="doc-field">{{ $t('ui.common.name') }}<input v-model="draft.name" maxlength="120"></label>
+                  <label class="doc-field">{{ $t('ui.common.name') }}<input ref="editorName" v-model="draft.name" maxlength="120"></label>
                   <label class="doc-field">{{ $t('ui.reports.field_description') }}<input v-model="draft.description" maxlength="240"></label>
                   <label class="doc-field">{{ $t('ui.reports.field_family') }}
                     <select v-model="draft.family" @change="draftFamilyChanged">
@@ -860,7 +930,7 @@
                 <tbody>
                   <tr v-for="document in jobDocuments" :key="document.id">
                     <td>{{ document.name }}</td>
-                    <td class="mono">{{ document.mime }}</td>
+                    <td>{{ formatLabel(document) }}</td>
                     <td>{{ size(document.size) }}</td>
                     <td><button type="button" class="btn btn--ghost btn--small" :disabled="state.download.loading" @click="download(document)">{{ $t('ui.reports.download') }}</button></td>
                   </tr>
@@ -875,11 +945,10 @@
           <div class="table-panel" style="margin-top:24px">
             <header class="panel-head"><div><p class="eyebrow">{{ $t('ui.reports.history_eyebrow') }}</p><h2>{{ $t('ui.reports.recent_documents') }}</h2></div><button type="button" class="text-button" @click="app.phase9LoadJobs()">{{ $t('ui.reports.refresh') }}</button></header>
             <table class="asset-table" v-if="documents.length">
-              <thead><tr><th>{{ $t('ui.reports.col_document') }}</th><th>{{ $t('ui.reports.col_job') }}</th><th>{{ $t('ui.reports.col_created') }}</th><th>{{ $t('ui.reports.col_size') }}</th><th></th></tr></thead>
+              <thead><tr><th>{{ $t('ui.reports.col_document') }}</th><th>{{ $t('ui.reports.col_created') }}</th><th>{{ $t('ui.reports.col_size') }}</th><th></th></tr></thead>
               <tbody>
                 <tr v-for="document in documents" :key="document.id">
-                  <td>{{ document.name }}<small class="mono" style="display:block">{{ document.mime }}</small></td>
-                  <td class="mono">{{ document.jobId }}</td>
+                  <td>{{ document.name }}<small class="mono" style="display:block">{{ formatLabel(document) }}</small></td>
                   <td>{{ date(document.jobCreatedAt) }}</td>
                   <td>{{ size(document.size) }}</td>
                   <td><button type="button" class="btn btn--ghost btn--small" :disabled="state.download.loading" @click="download(document)">{{ $t('ui.reports.download') }}</button></td>
@@ -892,14 +961,13 @@
           <div class="table-panel" style="margin-top:24px">
             <header class="panel-head"><div><p class="eyebrow">{{ $t('ui.reports.queue_eyebrow') }}</p><h2>{{ $t('ui.reports.jobs_title') }}</h2></div></header>
             <table class="asset-table" v-if="jobs.length">
-              <thead><tr><th>{{ $t('ui.reports.col_job') }}</th><th>{{ $t('ui.people.col_status') }}</th><th>{{ $t('ui.reports.col_progress') }}</th><th>{{ $t('ui.reports.col_errors') }}</th><th>{{ $t('ui.reports.col_created') }}</th><th></th></tr></thead>
+              <thead><tr><th>{{ $t('ui.reports.col_created') }}</th><th>{{ $t('ui.people.col_status') }}</th><th>{{ $t('ui.reports.col_progress') }}</th><th>{{ $t('ui.reports.col_errors') }}</th><th></th></tr></thead>
               <tbody>
                 <tr v-for="job in jobs" :key="job.id">
-                  <td class="mono">{{ job.id }}</td>
+                  <td>{{ date(job.createdAt) }}</td>
                   <td><span class="status-pill">{{ jobLabel(job.status) }}</span></td>
                   <td>{{ job.processed }} / {{ job.total }}</td>
                   <td>{{ job.errors.length }}</td>
-                  <td>{{ date(job.createdAt) }}</td>
                   <td><button type="button" class="btn btn--ghost btn--small" @click="openJob(job)">{{ $t('ui.reports.view') }}</button></td>
                 </tr>
               </tbody>
@@ -933,6 +1001,16 @@
       },
       canSave() {
         return this.app.can('config.general');
+      },
+      // A native color input can only hold `#rrggbb`; a theme value in another
+      // form is displayed with the document default until the person picks one.
+      primaryColor() {
+        const value = String(this.draft.branding.primary || '');
+        return /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#0d766e';
+      },
+      accentColor() {
+        const value = String(this.draft.branding.accent || '');
+        return /^#[0-9a-fA-F]{6}$/.test(value) ? value : '#147c73';
       }
     },
     created() {
@@ -1040,28 +1118,33 @@
     template: `
       <section class="config-section doc-settings" data-od-id="report-settings">
         <header class="config-section-head">
-          <p class="eyebrow">{{ $t('ui.reports.settings_eyebrow') }}</p>
           <h2>{{ $t('ui.reports.settings_title') }}</h2>
-          <p>{{ $t('ui.reports.settings_lead') }}</p>
         </header>
         <form class="qr-settings-form" @submit.prevent="save" @input="saved = false; dirty = true" :aria-busy="state.saving ? 'true' : 'false'">
           <p v-if="loading" class="doc-help" role="status">{{ $t('ui.common.loading') }}</p>
           <p v-else-if="loadError" class="doc-error" role="alert">{{ loadError }}</p>
-          <label class="doc-field">{{ $t('ui.reports.field_base_url') }}
-            <input type="url" v-model="draft.baseUrl" maxlength="400" placeholder="https://activos.organizacion.example/"
-                   :aria-invalid="fieldErrors.baseUrl ? 'true' : 'false'"
-                   :aria-describedby="fieldErrors.baseUrl ? 'report-base-url-error' : null">
-            <small v-if="fieldErrors.baseUrl" id="report-base-url-error" class="doc-error">{{ fieldErrors.baseUrl }}</small>
-          </label>
           <div class="doc-form-grid">
             <label class="doc-field">{{ $t('ui.reports.org_name') }}<input v-model="draft.branding.name" maxlength="120"></label>
-            <label class="doc-field">{{ $t('ui.reports.logo_attachment') }}<input v-model="draft.branding.logoAttachmentId" maxlength="120" :placeholder="$t('ui.reports.logo_attachment_placeholder')"></label>
-            <label class="doc-field">{{ $t('ui.reports.color_primary') }}<input v-model="draft.branding.primary" maxlength="7" placeholder="#0d766e" :aria-invalid="fieldErrors.primary ? 'true' : 'false'" :aria-describedby="fieldErrors.primary ? 'report-color-primary-error' : null"><small v-if="fieldErrors.primary" id="report-color-primary-error" class="doc-error">{{ fieldErrors.primary }}</small></label>
-            <label class="doc-field">{{ $t('ui.reports.color_accent') }}<input v-model="draft.branding.accent" maxlength="7" placeholder="#147c73" :aria-invalid="fieldErrors.accent ? 'true' : 'false'" :aria-describedby="fieldErrors.accent ? 'report-color-accent-error' : null"><small v-if="fieldErrors.accent" id="report-color-accent-error" class="doc-error">{{ fieldErrors.accent }}</small></label>
+            <label class="doc-field">{{ $t('ui.reports.color_primary') }}<span class="doc-color"><input type="color" :value="primaryColor" @input="draft.branding.primary = $event.target.value" :aria-label="$t('ui.reports.color_primary')"></span><small v-if="fieldErrors.primary" id="report-color-primary-error" class="doc-error">{{ fieldErrors.primary }}</small></label>
+            <label class="doc-field">{{ $t('ui.reports.color_accent') }}<span class="doc-color"><input type="color" :value="accentColor" @input="draft.branding.accent = $event.target.value" :aria-label="$t('ui.reports.color_accent')"></span><small v-if="fieldErrors.accent" id="report-color-accent-error" class="doc-error">{{ fieldErrors.accent }}</small></label>
           </div>
-          <label class="doc-field">{{ $t('ui.reports.header_field') }}<textarea v-model="draft.branding.header" maxlength="300" rows="3"></textarea></label>
-          <label class="doc-field">{{ $t('ui.reports.footer_field') }}<textarea v-model="draft.branding.footer" maxlength="300" rows="3"></textarea></label>
-          <p class="doc-help">{{ $t('ui.reports.logo_note') }}</p>
+          <p class="doc-help">{{ $t('ui.reports.logo_hint') }}</p>
+          <label class="doc-field">{{ $t('ui.reports.header_field') }}<textarea v-model="draft.branding.header" maxlength="300" rows="2"></textarea></label>
+          <label class="doc-field">{{ $t('ui.reports.footer_field') }}<textarea v-model="draft.branding.footer" maxlength="300" rows="2"></textarea></label>
+          <details class="doc-advanced" :open="!!(fieldErrors.primary || fieldErrors.accent)">
+            <summary>{{ $t('ui.reports.advanced') }}</summary>
+            <div class="doc-form-grid">
+              <label class="doc-field">{{ $t('ui.reports.color_primary_code') }}<input type="text" class="mono" v-model.trim="draft.branding.primary" placeholder="#0d766e" maxlength="7" spellcheck="false" autocomplete="off" :aria-invalid="fieldErrors.primary ? 'true' : 'false'" :aria-describedby="fieldErrors.primary ? 'report-color-primary-error' : null"></label>
+              <label class="doc-field">{{ $t('ui.reports.color_accent_code') }}<input type="text" class="mono" v-model.trim="draft.branding.accent" placeholder="#147c73" maxlength="7" spellcheck="false" autocomplete="off" :aria-invalid="fieldErrors.accent ? 'true' : 'false'" :aria-describedby="fieldErrors.accent ? 'report-color-accent-error' : null"></label>
+            </div>
+            <p class="doc-help">{{ $t('ui.reports.base_url_hint') }}</p>
+            <label class="doc-field">{{ $t('ui.reports.field_base_url') }}
+              <input type="url" v-model="draft.baseUrl" maxlength="400" placeholder="https://…"
+                     :aria-invalid="fieldErrors.baseUrl ? 'true' : 'false'"
+                     :aria-describedby="fieldErrors.baseUrl ? 'report-base-url-error' : null">
+            </label>
+            <small v-if="fieldErrors.baseUrl" id="report-base-url-error" class="doc-error">{{ fieldErrors.baseUrl }}</small>
+          </details>
           <p v-if="!canSave" class="doc-help">{{ $t('ui.reports.need_config') }}</p>
           <p v-if="error" class="doc-error" role="alert">{{ error }}</p>
           <button class="btn btn--primary" type="submit" :disabled="!canSave || state.saving || loading || !state.loaded || !!loadError">{{ state.saving ? $t('ui.common.saving') : (saved ? $t('ui.reports.saved') : $t('ui.reports.save_config')) }}</button>

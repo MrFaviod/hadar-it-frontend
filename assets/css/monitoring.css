@@ -90,6 +90,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
   padding: 9px 14px;
   font-family: var(--font-display);
   font-size: 0.85rem;
@@ -163,6 +164,15 @@
   align-items: start;
 }
 
+/* En configuración manda el formulario: la lista de perfiles solo necesita
+ * nombres y una etiqueta, y las columnas de umbral caben sin partir el nombre
+ * de la métrica. */
+@media (min-width: 900px) {
+  .mon-settings .mon-grid--split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  }
+}
+
 .mon-stack {
   display: grid;
   gap: 18px;
@@ -208,6 +218,15 @@
 }
 
 /* ---- KPIs and metrics ---------------------------------------------------- */
+/* The cards are the state now; the availability chart below is the period. */
+.mon-kpis-caption {
+  margin: 0 0 -4px;
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
 .mon-kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
@@ -364,6 +383,111 @@
   font-size: 0.88rem;
   font-weight: 600;
   color: var(--ink-900);
+}
+
+/* The chart says what its population is under the title, so a mark count never
+   has to be reconciled with the KPI row by the reader. */
+.mon-chart__note {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* Per-device availability is a comparison between named devices, not a series
+   over time: bars keep every value readable and never draw a trend between
+   unrelated equipment. */
+.mon-device-bars__list {
+  display: grid;
+  gap: 10px;
+  padding-top: 14px;
+}
+
+.mon-device-bars__row {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  font-size: 0.78rem;
+}
+
+.mon-device-bars__row > span:first-child {
+  color: var(--muted);
+}
+
+/* A device can answer every probe and still hold an active alert. The bar is
+   a reading; the flag keeps the two facts from reading as a contradiction. */
+.mon-flag {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--amber-100);
+  font-style: normal;
+  font-family: var(--font-ui);
+  font-size: 0.62rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--amber-800);
+}
+
+/* A flag that sits beside a status pill or a number, not under a label. */
+.mon-flag--inline {
+  margin: 0 0 0 4px;
+  vertical-align: 1px;
+}
+
+.mon-device-bars__track {
+  height: 10px;
+  background: var(--slate-150);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.mon-device-bars__track i {
+  display: block;
+  height: 100%;
+  background: var(--teal-600);
+}
+
+.mon-device-bars--latency .mon-device-bars__track i {
+  background: var(--amber-700);
+}
+
+/* A device with an open alert keeps its real reading, but its row must not
+   read as "all good": the track is left hollow and the value slot states the
+   alert, with the percentage as a secondary line under it. Rows share one
+   height so every track keeps the same vertical position. */
+.mon-device-bars__row.is-alerting .mon-device-bars__track {
+  background: var(--amber-100);
+  border: 1px dashed var(--amber-700);
+}
+
+.mon-device-bars__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+}
+
+.mon-device-bars__state .mon-flag {
+  margin: 0;
+}
+
+.mon-device-bars__reading {
+  color: var(--muted);
+  font-size: 0.62rem;
+  font-weight: 400;
+  line-height: 1.2;
+}
+
+.mon-device-bars__row b {
+  text-align: right;
+  font-weight: 500;
 }
 
 .mon-chart__stats {
@@ -615,10 +739,20 @@
   font-weight: 600;
   color: var(--amber-800);
 }
-
 .mon-notice__text {
   font-size: 0.78rem;
   color: var(--ink-700);
+}
+
+/* A technical disclosure is not a warning; keep the amber for notices that are. */
+.mon-details {
+  background: var(--paper);
+  border-color: var(--border);
+}
+.mon-details > summary {
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* ---- panels and alert lists --------------------------------------------- */
@@ -669,6 +803,12 @@
   margin: 2px 0 0;
   font-size: 0.76rem;
   color: var(--muted);
+}
+
+/* Sits under the charts grid: the chart holds devices with readings, not the
+   whole inventory, and the note has to read as part of the chart. */
+.mon-chart-scope {
+  margin: 0 2px;
 }
 
 .mon-attention {
@@ -934,7 +1074,7 @@
 }
 
 .mon-table thead th {
-  padding: 9px 12px;
+  padding: 9px 6px;
   font-size: 0.68rem;
   font-weight: 600;
   letter-spacing: 0.07em;
@@ -960,20 +1100,31 @@
 }
 
 .mon-table__row td {
-  padding: 10px 12px;
+  padding: 10px 6px;
   vertical-align: middle;
+}
+
+/* A check name is one label, not two words that may split mid-phrase
+   ("Respuesta de / red"). It only breaks where the cell composes two values
+   with the `·` separator. */
+.mon-table__check > span,
+.mon-table__check > .text-button {
+  white-space: nowrap;
 }
 /* The device column carries name plus code, category and site: it needs room
    at every width instead of wrapping into three lines. */
 .mon-table thead th:first-child,
 .mon-table__row td:first-child {
-  min-width: 200px;
+  min-width: 188px;
 }
 
 .mon-table__name {
   display: grid;
   gap: 2px;
   min-width: 0;
+  /* The demo token ("· DEMO") is part of the directory name; without pretty
+     wrapping the narrow column left it alone on a second line. */
+  text-wrap: pretty;
 }
 
 .mon-table__device {
@@ -1031,6 +1182,16 @@
   align-items: center;
   gap: 8px;
   justify-content: flex-end;
+}
+
+/* The table is the spreadsheet view, but its buttons are still touch targets:
+   a 20×36 "Ver" is below the 44 px minimum even with a mouse. */
+.mon-table-wrap .text-button {
+  min-height: 44px;
+}
+
+.mon-table__actions .text-button {
+  min-width: 44px;
 }
 
 /* ---- device detail ------------------------------------------------------- */
@@ -1168,6 +1329,7 @@
   font-family: var(--font-display);
   font-size: clamp(1.3rem, 1.1rem + 0.8vw, 1.7rem);
   letter-spacing: -0.01em;
+  text-wrap: balance;
 }
 
 .mon-alert-head__tags {
@@ -1246,6 +1408,9 @@
   margin: 0;
   font-size: 0.7rem;
   color: var(--muted);
+  /* A date and its clock are one stamp: a wrap before the comma reads as
+     `27 nov , 18:35` and invents a separator. */
+  white-space: nowrap;
 }
 
 .mon-plan {
@@ -1374,8 +1539,8 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   color: var(--ink-700);
   background: transparent;
   border: 1px solid transparent;
@@ -1827,15 +1992,47 @@
   background: none;
   border: 0;
   cursor: pointer;
+  align-items: center;
+  min-height: 44px;
+  width: 100%;
 }
 
 .mon-settings__list button.mon-settings-table__name.is-active {
   color: var(--teal-700);
+  font-weight: 600;
+  margin-left: -8px;
+  padding: 0 8px;
+  border-radius: 4px;
+  background: var(--teal-050);
+}
+
+/* La configuración de supervisión usa selects sin icono: sin flecha, el campo
+ * no se distingue de un texto. La flecha es solo presentación. */
+.mon-settings .select-field {
+  position: relative;
+}
+
+.mon-settings .select-field::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  width: 7px;
+  height: 7px;
+  margin-top: -5px;
+  border-right: 1.5px solid var(--slate-500);
+  border-bottom: 1.5px solid var(--slate-500);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
+.mon-settings .select-field select {
+  padding-right: 24px;
 }
 
 .mon-thresholds {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 72px 72px;
+  grid-template-columns: minmax(0, 1fr) 98px 98px;
   align-items: center;
   gap: 6px 8px;
   max-width: 100%;
@@ -1851,6 +2048,31 @@
 .mon-thresholds .mon-input {
   width: 100%;
   min-width: 0;
+}
+
+/* A 390 la columna de valores se comía el nombre de la métrica. */
+@media (max-width: 520px) {
+  .mon-thresholds {
+    grid-template-columns: minmax(0, 1fr) 72px 72px;
+  }
+  /* Touch target: the numeric cells are the only way to set a threshold. */
+  .mon-thresholds .mon-input {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 900px) {
+  .mon-settings {
+    padding-right: 48px; /* carril del botón flotante de conversación */
+  }
+}
+
+/* The conversation launcher floats over the bottom-right corner; this help sits
+ * right under it and must wrap before the circle instead of disappearing. */
+@media (min-width: 900px) {
+  .mon-settings__block .field__hint {
+    padding-right: 76px;
+  }
 }
 
 .mon-lock {
@@ -2213,6 +2435,19 @@
   gap: 12px;
 }
 
+/* A 390 el nombre del canal comparte fila con dos acciones y parte en dos
+ * líneas. En pantallas estrechas el nombre ocupa la fila entera y las
+ * acciones bajan debajo: se lee de un vistazo. */
+@media (max-width: 640px) {
+  .mon-settings__list > li.mon-channel {
+    flex-wrap: wrap;
+  }
+
+  .mon-settings__list > li.mon-channel > div:first-child {
+    flex: 1 1 100%;
+  }
+}
+
 .mon-channel__actions {
   display: flex;
   flex-wrap: wrap;
@@ -2377,12 +2612,19 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* Three cards in a two-column grid left a half-width hole under the row:
+     the odd card keeps the full width instead of hanging. */
+  .mon-kpis > .mon-kpi:last-child:nth-child(odd) {
+    grid-column: span 2;
+  }
+
   .mon-metrics {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .mon-kpi__hint {
-    display: none;
+    font-size: 0.68rem;
+    line-height: 1.35;
   }
 
   .mon-panel.mon-device-mini {
@@ -2412,9 +2654,35 @@
     justify-content: center;
   }
 
+  .mon-alert__actions .text-button {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+
+  /* Tap targets stay at 44 px even when three actions share the row. */
+  .mon-alert__actions .text-button,
+  .mon-alert__actions .btn {
+    min-height: 44px;
+  }
+
   .mon-device__thumb {
     width: 48px;
     height: 48px;
+  }
+}
+
+@media (max-width: 720px) {
+  /* Below a finger, every control in these views keeps the minimum target. */
+  .mon-page .text-button,
+  .mon-range__button,
+  .mon-tab,
+  .mon-alert__title,
+  .mon-settings .mon-toggle {
+    min-height: 44px;
   }
 }
 

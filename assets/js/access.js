@@ -322,6 +322,8 @@
     const message = translated
       || (path === '/auth/login' && response.status === 401 ? tr('ui.login.error_invalid') : '')
       || (reason ? tr('ui.errors.request_rejected', { reason: reason }) : '')
+      // A bare 503 (no envelope code) still reads as a sentence, not a status.
+      || (response.status === 503 ? tr('ui.errors.unavailable') : '')
       || codeMessage(code);
     const error = new Error(message);
     error.status = response.status;
@@ -355,6 +357,69 @@
     const event = JSON.parse(data.join('\n'));
     return event && typeof event === 'object' && !Array.isArray(event) ? event : null;
   }
+  // 503 codes the demo gate emits before routing; the only ones worth one retry.
+  const TRANSIENT_DEMO_CODES = { server_busy: true, demo_reset_unavailable: true };
+  function transientDemoWait(response, payload) {
+    if (response.status !== 503) return null;
+    const code = payload && payload.error && payload.error.code;
+    if (!TRANSIENT_DEMO_CODES[code]) return null;
+    const header = response.headers && typeof response.headers.get === 'function' ? Number(response.headers.get('Retry-After')) : NaN;
+    // Honour Retry-After but never make a person wait long for one retry.
+    const base = Number.isFinite(header) && header > 0 ? header * 1000 : 1000;
+    return Math.min(Math.max(base, 300), 2000) + Math.floor(Math.random() * 250);
+  }
+  function pause(ms, signal) {
+    return new Promise(resolve => {
+      const timer = window.setTimeout(done, ms);
+      function done() { window.clearTimeout(timer); if (signal && signal.removeEventListener) signal.removeEventListener('abort', done); resolve(); }
+      if (signal && signal.addEventListener) signal.addEventListener('abort', done, { once: true });
+    });
+  }
+  // The public demo rejects with 503 server_busy as soon as the gate has more
+  // than ITSM_DEMO_MAX_IN_FLIGHT requests open (`backend/itsm/limits.py`), and
+  // one screen fires its reads together: nine maintenance counters on a single
+  // open, four panels plus the record reads on an asset. The page therefore
+  // keeps a smaller budget of its own and queues the rest here, so its own
+  // burst never reaches the gate and no console error appears.
+  const MAX_IN_FLIGHT_REQUESTS = 4;
+  let inFlightRequests = 0;
+  const requestWaiters = [];
+  function abortError() {
+    const error = new Error(tr('ui.errors.cancelled'));
+    error.name = 'AbortError';
+    return error;
+  }
+  function releaseRequestSlot() {
+    inFlightRequests = Math.max(inFlightRequests - 1, 0);
+    const next = requestWaiters.shift();
+    if (next) next.take();
+  }
+  function acquireRequestSlot(signal) {
+    if (signal && signal.aborted) return Promise.reject(abortError());
+    if (inFlightRequests < MAX_IN_FLIGHT_REQUESTS) {
+      inFlightRequests += 1;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        take() {
+          if (signal && signal.removeEventListener) signal.removeEventListener('abort', waiter.drop);
+          // A request cancelled while it waited must not spend the slot it
+          // was just handed; the next waiter takes it instead.
+          if (signal && signal.aborted) { reject(abortError()); releaseRequestSlot(); return; }
+          inFlightRequests += 1;
+          resolve();
+        },
+        drop() {
+          const index = requestWaiters.indexOf(waiter);
+          if (index !== -1) requestWaiters.splice(index, 1);
+          reject(abortError());
+        }
+      };
+      requestWaiters.push(waiter);
+      if (signal && signal.addEventListener) signal.addEventListener('abort', waiter.drop, { once: true });
+    });
+  }
   async function request(vm, path, options) {
     const init = Object.assign({ method: 'GET' }, options || {});
     const headers = { Accept: 'application/json', 'Accept-Language': acceptLanguage() };
@@ -365,14 +430,38 @@
     if (init.method !== 'GET' && vm.csrfToken) headers['X-CSRF-Token'] = vm.csrfToken;
     const state = vm.__assetAccess;
     const signal = init.signal || (state && state.controller.signal);
-    const response = await window.fetch('/api/v1' + path, Object.assign(init, { credentials: 'same-origin', headers, signal }));
+    await acquireRequestSlot(signal);
+    try {
+      return await sendRequest(vm, path, init, headers, signal, state);
+    } finally {
+      releaseRequestSlot();
+    }
+  }
+  async function sendRequest(vm, path, init, headers, signal, state) {
+    const send = () => window.fetch('/api/v1' + path, Object.assign({}, init, { credentials: 'same-origin', headers, signal }));
+    let response = await send();
+    let payload = null;
     if (!response.ok) {
-      let payload = null;
       try { payload = await response.json(); } catch (_) { /* Text/HTML failures keep their HTTP status and use the Spanish status mapping. */ }
+      // The public demo answers 503 server_busy (in-flight cap reached by a burst
+      // of parallel page requests) or demo_reset_unavailable (periodic reset
+      // draining) from a gate that runs before any route, so nothing was
+      // executed and one retry is safe for every method.
+      const wait = transientDemoWait(response, payload);
+      if (wait !== null && !(signal && signal.aborted) && !(state && state.stopped)) {
+        await pause(wait, signal);
+        if (!(state && state.stopped)) {
+          response = await send();
+          payload = null;
+          if (!response.ok) { try { payload = await response.json(); } catch (_) { /* same as above */ } }
+        }
+      }
+    }
+    if (!response.ok) {
       if (state && state.stopped) throw new Error(tr('ui.errors.cancelled'));
       throw responseError(vm, path, response, payload);
     }
-    const payload = init.responseType === 'blob'
+    payload = init.responseType === 'blob'
       ? await response.blob()
       : response.status === 204 ? null : await response.json();
     if (state && state.stopped) throw new Error(tr('ui.errors.cancelled'));

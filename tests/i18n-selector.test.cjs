@@ -78,7 +78,9 @@ test('S2 the login screen, the demo notice and the profile menu mount the select
 
   const notice = /<p\b[^>]*v-if="demoMode"[^>]*>[\s\S]*?<\/p>/.exec(html);
   assert.ok(notice, 'the demo notice exists');
-  assert.match(notice[0], /<locale-select/, 'the demo notice offers the selector without a session');
+  // The demo notice carries no locale selector on purpose: the language is
+  // chosen on the login screen and again in the signed-in profile menu.
+  assert.doesNotMatch(notice[0], /<locale-select/, 'the demo notice does not duplicate the selector');
   assert.match(notice[0], /\$t\('ui\.shell\.demo_mode'\)/, 'its copy is catalog-backed');
 });
 

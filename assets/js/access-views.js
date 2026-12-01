@@ -150,7 +150,7 @@
   }
 
   function blankRole() {
-    return { id: '', name: '', permissions: [] };
+    return { id: '', name: '', permissions: [], builtIn: false };
   }
 
   function mergeErrors(target, result) {
@@ -411,20 +411,20 @@
           </div>
         </header>
 
-        <div class="access-stats" :aria-label="$t('ui.access.stats_aria')">
+        <div v-if="canView" class="access-stats" :aria-label="$t('ui.access.stats_aria')">
           <div class="access-stat"><span class="access-stat__icon"><app-icon name="user"></app-icon></span><span><strong>{{ totalCount }}</strong><small>{{ $t('ui.access.stat_total') }}</small></span></div>
           <div class="access-stat"><span class="access-stat__icon access-stat__icon--ok"><app-icon name="check"></app-icon></span><span><strong>{{ activeCount }}</strong><small>{{ $t('ui.access.stat_active') }}</small></span></div>
           <div class="access-stat"><span class="access-stat__icon access-stat__icon--muted"><app-icon name="lock"></app-icon></span><span><strong>{{ inactiveCount }}</strong><small>{{ $t('ui.access.stat_inactive') }}</small></span></div>
         </div>
 
-        <div class="toolbar access-toolbar" :aria-label="$t('ui.access.filters_aria')">
+        <div v-if="canView" class="toolbar access-toolbar" :aria-label="$t('ui.access.filters_aria')">
           <label class="search-field"><app-icon name="search"></app-icon><span class="sr-only">{{ $t('ui.access.search_label') }}</span><input v-model="app.userSearch" type="search" :placeholder="$t('ui.access.search_placeholder')"><button v-if="app.userSearch" type="button" class="search-clear" :aria-label="$t('ui.access.search_clear')" @click="app.userSearch = ''"><app-icon name="close"></app-icon></button></label>
           <label class="select-field"><app-icon name="shield"></app-icon><span class="sr-only">{{ $t('ui.access.filter_role') }}</span><select v-model="app.userRoleFilter"><option value="all">{{ $t('ui.access.all_roles') }}</option><option v-for="role in roles" :key="role.id" :value="role.id">{{ role.name }}</option></select><app-icon name="chevron-down"></app-icon></label>
-          <label class="select-field"><app-icon name="activity"></app-icon><span class="sr-only">{{ $t('ui.access.filter_state') }}</span><select v-model="app.userStateFilter"><option value="all">{{ $t('ui.shell.filter_all_statuses') }}</option><option value="active">{{ $t('ui.access.stat_active') }}</option><option value="inactive">{{ $t('ui.access.stat_inactive') }}</option></select><app-icon name="chevron-down"></app-icon></label>
+          <label class="select-field"><app-icon name="activity"></app-icon><span class="sr-only">{{ $t('ui.access.filter_state') }}</span><select v-model="app.userStateFilter"><option value="all">{{ $t('ui.access.filter_all_states') }}</option><option value="active">{{ $t('ui.access.stat_active') }}</option><option value="inactive">{{ $t('ui.access.stat_inactive') }}</option></select><app-icon name="chevron-down"></app-icon></label>
           <button v-if="app.userSearch || app.userRoleFilter !== 'all' || app.userStateFilter !== 'all'" type="button" class="btn btn--ghost access-clear" @click="clearFilters"><app-icon name="close"></app-icon> {{ $t('ui.common.clear') }}</button>
         </div>
 
-        <div class="results-bar access-results"><span>{{ $t('ui.access.results_count', { shown: users.length, total: totalCount, count: totalCount }) }}</span><span v-if="!canView" class="access-restricted"><app-icon name="lock"></app-icon> {{ $t('ui.access.restricted_short') }}</span></div>
+        <div v-if="canView" class="results-bar access-results"><span>{{ $t('ui.access.results_count', { shown: users.length, total: totalCount, count: totalCount }) }}</span></div>
 
         <section v-if="canView && users.length" class="access-list-panel" :aria-label="$t('ui.access.list_aria')">
           <div class="access-table-wrap">
@@ -432,12 +432,12 @@
               <thead><tr><th scope="col">{{ $t('ui.access.col_user') }}</th><th scope="col">{{ $t('ui.access.field_role') }}</th><th scope="col">{{ $t('ui.access.field_person') }}</th><th scope="col">{{ $t('ui.access.col_last_access') }}</th><th scope="col">{{ $t('ui.people.col_status') }}</th><th scope="col"><span class="sr-only">{{ $t('ui.people.col_actions') }}</span></th></tr></thead>
               <tbody>
                 <tr v-for="user in users" :key="user.id" :class="{ 'is-inactive': !user.active }">
-                  <td :data-label="$t('ui.access.col_user')"><div class="access-user-cell"><span class="access-avatar" :class="{ 'is-inactive': !user.active }">{{ initials(user) }}</span><span class="access-user-cell__copy"><a class="access-user-cell__name" :href="userHref(user)" @click.prevent="openDetail(user)">{{ user.name || user.username }}</a><small class="mono">{{ user.username }}<span v-if="user.email"> · {{ user.email }}</span></small></span></div></td>
+                  <td :data-label="$t('ui.access.col_user')"><div class="access-user-cell"><span class="access-avatar" :class="{ 'is-inactive': !user.active }">{{ initials(user) }}</span><span class="access-user-cell__copy"><a class="access-user-cell__name" style="white-space:normal;overflow:visible;text-overflow:clip" :title="user.name || user.username" :href="userHref(user)" @click.prevent="openDetail(user)">{{ user.name || user.username }}</a><small v-if="user.email">{{ user.email }}</small></span></div></td>
                   <td :data-label="$t('ui.access.field_role')"><span class="access-role-label">{{ roleLabel(user.roleId) }}</span></td>
-                  <td :data-label="$t('ui.access.field_person')"><span :class="{ 'cell-muted': !user.personId }">{{ personLabel(user) }}</span></td>
+                  <td :data-label="$t('ui.access.field_person')"><span v-if="user.personId">{{ personLabel(user) }}</span><span v-else class="cell-muted">{{ $t('ui.access.person_unlinked') }}</span></td>
                   <td :data-label="$t('ui.access.col_last_access')"><span class="cell-note">{{ lastAccess(user.lastAccess) }}</span></td>
                   <td :data-label="$t('ui.people.col_status')"><span class="status-pill" :class="user.active ? 'status--ok' : 'status--hold'">{{ $t(user.active ? 'ui.access.status_active' : 'ui.access.status_inactive') }}</span></td>
-                  <td :data-label="$t('ui.people.col_actions')" class="access-actions"><div class="quick-actions"><button type="button" class="quick-action" @click="openDetail(user)"><app-icon name="arrow-right"></app-icon><span>{{ $t('ui.people.open_record') }}</span></button><button v-if="editable(user)" type="button" class="quick-action" @click="openEdit(user)"><app-icon name="pencil"></app-icon><span>{{ $t('ui.people.edit') }}</span></button><button v-if="editable(user) && user.active" type="button" class="quick-action quick-action--danger" @click="requestDeactivate(user)"><app-icon name="lock"></app-icon><span>{{ $t('ui.access.deactivate') }}</span></button><button v-if="editable(user) && !user.active" type="button" class="quick-action" @click="activate(user)"><app-icon name="check"></app-icon><span>{{ $t('ui.access.activate') }}</span></button></div></td>
+                  <td :data-label="$t('ui.people.col_actions')" class="access-actions"><div class="quick-actions"><button type="button" class="quick-action" @click="openDetail(user)"><app-icon name="arrow-right"></app-icon><span>{{ $t('ui.people.open_record') }}</span></button><button v-if="editable(user)" type="button" class="quick-action" @click="openEdit(user)"><app-icon name="pencil"></app-icon><span>{{ $t('ui.people.edit') }}</span></button></div></td>
                 </tr>
               </tbody>
             </table>
@@ -458,6 +458,8 @@
       </section>
     `
   };
+
+  function isSensitivePermission(id) { return /(delete|purge|remote|wipe|destroy)/i.test(String(id || '')); }
 
   const AccessUserDetail = {
     name: 'AccessUserDetail',
@@ -494,7 +496,8 @@
       },
       canView() { return appCan(this.app, 'users.view'); },
       canEdit() { return appCan(this.app, 'users.edit'); },
-      canEditTarget() { return !!this.account && canEditAccount(this.app, this.account); }
+      canEditTarget() { return !!this.account && canEditAccount(this.app, this.account); },
+      sensitivePermissions() { return this.permissionGroups.flatMap(group => group.permissions).filter(item => isSensitivePermission(item.id)); },
     },
     watch: {
       'app.route.userId'(value) {
@@ -517,6 +520,7 @@
       }
     },
     methods: {
+      isSensitivePermission(id) { return isSensitivePermission(id); },
       roleLabel(id) { return roleName(this.app, id); },
       personLabel(user) { return personName(this.app, user); },
       initials(user) { return userInitials(this.app, user); },
@@ -593,11 +597,13 @@
     },
     template: `
       <section v-if="account && canView" class="page access-page access-detail" aria-labelledby="access-detail-title">
-        <nav class="breadcrumbs" :aria-label="$t('ui.people.breadcrumb_aria')"><a href="#/usuarios" @click.prevent="goBack">{{ $t('ui.nav.users') }}</a><app-icon name="chevron-right"></app-icon><span aria-current="page">{{ account.username }}</span></nav>
+        <nav class="breadcrumbs" :aria-label="$t('ui.people.breadcrumb_aria')"><a href="#/usuarios" @click.prevent="goBack">{{ $t('ui.nav.users') }}</a><app-icon name="chevron-right"></app-icon><span aria-current="page">{{ account.name || account.username }}</span></nav>
         <button type="button" class="back-link" @click="goBack"><app-icon name="arrow-left"></app-icon> {{ $t('ui.access.back_users') }}</button>
-        <header class="access-detail-head"><span class="access-avatar access-avatar--xl" :class="{ 'is-inactive': !account.active }">{{ initials(account) }}</span><div class="access-detail-head__copy"><div class="detail-eyebrow"><span class="access-role-label">{{ roleLabel(account.roleId) }}</span><span class="status-pill" :class="account.active ? 'status--ok' : 'status--hold'">{{ $t(account.active ? 'ui.access.status_active' : 'ui.access.status_inactive') }}</span></div><h1 id="access-detail-title">{{ account.name || account.username }}</h1><p class="detail-sub"><span class="mono">{{ account.username }}</span><span v-if="account.email"> · {{ account.email }}</span></p></div><div class="access-detail-head__actions"><button v-if="canEditTarget" type="button" class="btn btn--secondary" @click="openEdit"><app-icon name="pencil"></app-icon> {{ $t('ui.people.edit') }}</button><button v-if="canEditTarget && account.active" type="button" class="btn btn--ghost" @click="requestDeactivate"><app-icon name="lock"></app-icon> {{ $t('ui.access.deactivate') }}</button><button v-if="canEditTarget && !account.active" type="button" class="btn btn--secondary" @click="setActive(true)"><app-icon name="check"></app-icon> {{ $t('ui.access.activate') }}</button></div></header>
+        <header class="access-detail-head"><span class="access-avatar access-avatar--xl" :class="{ 'is-inactive': !account.active }">{{ initials(account) }}</span><div class="access-detail-head__copy"><div class="detail-eyebrow"><span class="status-pill" :class="account.active ? 'status--ok' : 'status--hold'">{{ $t(account.active ? 'ui.access.status_active' : 'ui.access.status_inactive') }}</span><span class="role-badge">{{ roleLabel(account.roleId) }}</span></div><h1 id="access-detail-title">{{ account.name || account.username }}</h1><p class="detail-sub"><span class="mono">{{ account.username }}</span><span v-if="account.email"> · {{ account.email }}</span></p></div><div class="access-detail-head__actions"><button v-if="canEditTarget" type="button" class="btn btn--secondary" @click="openEdit"><app-icon name="pencil"></app-icon> {{ $t('ui.people.edit') }}</button><button v-if="canEditTarget && account.active" type="button" class="btn btn--danger" @click="requestDeactivate"><app-icon name="lock"></app-icon> {{ $t('ui.access.deactivate') }}</button><button v-if="canEditTarget && !account.active" type="button" class="btn btn--secondary" @click="setActive(true)"><app-icon name="check"></app-icon> {{ $t('ui.access.activate') }}</button></div></header>
 
-        <div class="access-detail-grid"><section class="access-account-card"><header class="panel-head"><div><p class="eyebrow">{{ $t('ui.access.eyebrow_account') }}</p><h2>{{ $t('ui.access.info_title') }}</h2></div></header><dl class="access-facts"><div><dt>{{ $t('ui.access.field_username') }}</dt><dd class="mono">{{ account.username }}</dd></div><div><dt>{{ $t('ui.people.email') }}</dt><dd><a v-if="account.email" :href="'mailto:' + account.email">{{ account.email }}</a><span v-else class="cell-muted">{{ $t('ui.access.not_registered') }}</span></dd></div><div><dt>{{ $t('ui.access.field_person') }}</dt><dd><a v-if="linkedPerson" :href="'#/persona/' + linkedPerson.id">{{ linkedPerson.name }}</a><span v-else class="cell-muted">{{ personLabel(account) }}</span></dd></div><div><dt>{{ $t('ui.access.col_last_access') }}</dt><dd>{{ lastAccess(account.lastAccess) }}</dd></div><div><dt>{{ $t('ui.access.field_role') }}</dt><dd>{{ roleLabel(account.roleId) }}</dd></div></dl></section><section class="access-permissions-card"><header class="panel-head"><div><p class="eyebrow">{{ $t('ui.access.eyebrow_rbac') }}</p><h2>{{ $t('ui.access.permissions_title') }}</h2></div><span class="config-badge"><app-icon name="shield"></app-icon> {{ permissionIds.length }}</span></header><div v-if="permissionGroups.length" class="effective-permissions"><section v-for="group in permissionGroups" :key="group.module.id" class="effective-permission-group"><h3><app-icon :name="group.module.icon"></app-icon>{{ group.module.label }}</h3><div class="effective-permission-list"><span v-for="permission in group.permissions" :key="permission.id" class="permission-chip"><app-icon name="check"></app-icon>{{ permission.label }}</span></div></section></div><p v-else class="access-empty-inline"><app-icon name="info"></app-icon> {{ $t('ui.access.permissions_empty') }}</p></section></div>
+        <p v-if="canEdit && !canEditTarget" class="config-note" role="status"><app-icon name="lock"></app-icon> {{ $t('ui.access.readonly_account_note') }}</p>
+
+        <div class="access-detail-grid"><section class="access-account-card"><header class="panel-head"><div><h2>{{ $t('ui.access.info_title') }}</h2></div></header><dl class="access-facts"><div v-if="account.email || canEditTarget"><dt>{{ $t('ui.people.email') }}</dt><dd><a v-if="account.email" :href="'mailto:' + account.email">{{ account.email }}</a><button v-else-if="canEditTarget" type="button" class="quick-action" @click="openEdit"><app-icon name="pencil"></app-icon><span>{{ $t('ui.access.add_email') }}</span></button><span v-else class="cell-muted">{{ $t('ui.people.no_email') }}</span></dd></div><div v-if="linkedPerson || canEditTarget"><dt>{{ $t('ui.access.field_person') }}</dt><dd><a v-if="linkedPerson" :href="'#/persona/' + linkedPerson.id">{{ linkedPerson.name }}</a><button v-else-if="canEditTarget" type="button" class="quick-action" @click="openEdit"><app-icon name="user"></app-icon><span>{{ $t('ui.access.link_person') }}</span></button><span v-else class="cell-muted">{{ $t('ui.access.person_unlinked') }}</span></dd></div><div><dt>{{ $t('ui.access.col_last_access') }}</dt><dd>{{ lastAccess(account.lastAccess) }}</dd></div></dl></section><section class="access-permissions-card"><header class="panel-head"><div><h2>{{ $t('ui.access.permissions_title') }}</h2></div><span class="config-badge"><app-icon name="shield"></app-icon> {{ $t('ui.access.perm_count', { count: permissionIds.length }) }}</span></header><div v-if="permissionGroups.length" class="effective-permissions"><section v-for="group in permissionGroups" :key="group.module.id" class="effective-permission-group"><h3><app-icon :name="group.module.icon"></app-icon>{{ group.module.label }}</h3><div class="effective-permission-list"><span v-for="permission in group.permissions.filter(item => !isSensitivePermission(item.id))" :key="permission.id" class="permission-chip"><app-icon name="check"></app-icon>{{ permission.label }}</span></div></section><section v-if="sensitivePermissions.length" class="effective-permission-group effective-permission-group--sensitive"><h3><app-icon name="shield"></app-icon>{{ $t('ui.access.sensitive_permissions') }}</h3><div class="effective-permission-list"><span v-for="permission in sensitivePermissions" :key="permission.id" class="permission-chip permission-chip--sensitive"><app-icon name="alert"></app-icon>{{ permission.label }}</span></div></section></div><p v-else class="access-empty-inline"><app-icon name="info"></app-icon> {{ $t('ui.access.permissions_empty') }}</p></section></div>
 
         <modal-shell :open="dialog.open" :title="$t('ui.access.edit_user')" :eyebrow="$t('ui.access.eyebrow_access')" size="wide" @close="closeDialog"><access-account-form :app="app" :draft="draft" :errors="errors" mode="edit" form-id="access-detail-form" @blur="validateField" @submit="save"></access-account-form><template #footer><button type="button" class="btn btn--ghost" @click="closeDialog">{{ $t('ui.common.cancel') }}</button><button type="submit" form="access-detail-form" class="btn btn--primary" :disabled="saving"><span v-if="saving" class="spinner" aria-hidden="true"></span><app-icon v-else name="check"></app-icon>{{ saving ? $t('ui.common.saving') : $t('ui.access.save_user') }}</button></template></modal-shell>
         <modal-shell :open="confirm.open" :title="$t('ui.access.deactivate_title')" :eyebrow="$t('ui.access.confirm_eyebrow')" @close="closeConfirm"><div class="access-confirm"><span class="access-confirm__icon"><app-icon name="lock"></app-icon></span><div><p>{{ $t('ui.access.confirm_body', { name: account.name || account.username }) }}</p><p class="access-confirm__note">{{ $t('ui.access.confirm_note') }}</p></div></div><template #footer><button type="button" class="btn btn--ghost" @click="closeConfirm">{{ $t('ui.common.cancel') }}</button><button type="button" class="btn btn--danger" :disabled="changing" @click="changeActive(false)">{{ changing ? $t('ui.common.saving') : $t('ui.access.deactivate_confirm') }}</button></template></modal-shell>
@@ -624,10 +630,27 @@
     computed: {
       security() { return this.app.security || { users: [], roles: [], sessionMinutes: 30 }; },
       catalog() { return catalog; },
-      roles() { return list(this.security.roles); },
+      roles() {
+        // Highest privilege first: the list reads as a hierarchy instead of the
+        // alphabetical order the server returns.
+        return list(this.security.roles).slice().sort((a, b) => this.rolePermissionCount(b) - this.rolePermissionCount(a)
+          || String(a && a.name).localeCompare(String(b && b.name), 'es'));
+      },
       canManageRoles() { return appCan(this.app, 'roles.manage'); },
       canManageSessions() { return appCan(this.app, 'sessions.manage'); },
-      sessionMinutes() { return Number(this.security.sessionMinutes) || 30; }
+      sessionMinutes() { return Number(this.security.sessionMinutes) || 30; },
+      sessionOptions() {
+        const current = Number(this.sessionMinutes) || 30;
+        const presets = [15, 60, 480, 1440];
+        const minutes = presets.indexOf(current) === -1 ? presets.concat(current).sort((a, b) => a - b) : presets;
+        return minutes.map((value) => ({
+          minutes: value,
+          label: value === 60 ? tr('ui.access.session_1h')
+            : value === 480 ? tr('ui.access.session_8h')
+              : value === 1440 ? tr('ui.access.session_24h')
+                : tr('ui.access.session_minutes', { count: value })
+        }));
+      }
     },
     watch: {
       'security.sessionMinutes'(value) {
@@ -656,7 +679,19 @@
       openEditRole(role) {
         if (!this.canManageRoles || !canAssignRole(this.app, role)) return;
         this.roleDialog = { open: true, mode: 'edit' };
-        this.roleDraft = Object.assign(blankRole(), clone(role), { permissions: list(role.permissions).slice() });
+        this.roleDraft = Object.assign(blankRole(), clone(role), { permissions: list(role.permissions).slice(), builtIn: this.isBuiltIn(role) });
+        this.roleErrors = { name: '', permissions: '', general: '' };
+      },
+      // Read-only view for roles this account cannot assign: it still explains
+      // what the role grants, without offering a save it would be refused.
+      openRoleView(role) {
+        if (!this.canManageRoles) return;
+        this.roleDialog = { open: true, mode: 'view' };
+        this.roleDraft = Object.assign(blankRole(), clone(role), {
+          permissions: list(role.permissions).slice(),
+          builtIn: true,
+          locked: this.isBuiltIn(role) ? 'system' : 'permissions'
+        });
         this.roleErrors = { name: '', permissions: '', general: '' };
       },
       closeRoleDialog() { if (!this.roleSaving) this.roleDialog.open = false; },
@@ -667,7 +702,7 @@
         return !appCan(this.app, permission.id) || (operation !== 'view' && !!this.viewPermission(module) && !this.hasPermission(module.id + '.view'));
       },
       togglePermission(module, permission, checked) {
-        if (!this.canManageRoles || this.mutationDisabled(module, permission)) return;
+        if (!this.canManageRoles || this.roleDraft.builtIn || this.mutationDisabled(module, permission)) return;
         const permissions = list(this.roleDraft.permissions).filter((id) => id !== permission.id);
         if (checked) permissions.push(permission.id);
         if (!checked && permission.id === module.id + '.view') {
@@ -688,7 +723,7 @@
         return !this.roleErrors.name;
       },
       saveRole() {
-        if (!this.canManageRoles || this.roleSaving || !this.validateRole() || typeof this.app.saveRole !== 'function') return;
+        if (!this.canManageRoles || this.roleDraft.builtIn || this.roleSaving || !this.validateRole() || typeof this.app.saveRole !== 'function') return;
         this.roleSaving = true;
         const result = this.app.saveRole(clone(this.roleDraft));
         const finish = (value) => {
@@ -729,13 +764,11 @@
     },
     template: `
       <section class="page access-page access-security" aria-labelledby="access-security-title">
-        <header class="page-head"><div class="page-head__copy"><p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.nav.settings') }}</p><h1 id="access-security-title">{{ $t('ui.access.security_title') }}</h1><p class="page-sub">{{ $t('ui.access.security_lead') }}</p></div></header>
-        <div class="security-layout"><section class="security-card security-roles"><header class="security-card__head"><div><p class="eyebrow">{{ $t('ui.access.eyebrow_rbac') }}</p><h2>{{ $t('ui.access.roles_title') }}</h2><p>{{ $t('ui.access.roles_lead') }}</p></div><button v-if="canManageRoles" type="button" class="btn btn--primary btn--small" @click="openCreateRole"><app-icon name="plus"></app-icon> {{ $t('ui.access.new_role') }}</button></header><div v-if="roles.length" class="role-list"><article v-for="role in roles" :key="role.id" class="role-row"><span class="role-row__icon"><app-icon name="shield"></app-icon></span><div class="role-row__copy"><div><strong>{{ role.name }}</strong><span v-if="isBuiltIn(role)" class="role-badge">{{ $t('ui.access.role_builtin') }}</span></div><small>{{ $t('ui.access.role_meta', { permissions: $t('ui.access.perm_count', { count: rolePermissionCount(role) }), accounts: $t('ui.access.role_accounts', { count: roleAccountCount(role) }) }) }}</small></div><button v-if="canManageRoles && !isBuiltIn(role) && canAssign(role)" type="button" class="icon-button" :aria-label="$t('ui.access.edit_role_aria', { name: role.name })" @click="openEditRole(role)"><app-icon name="pencil"></app-icon></button></article></div><div v-else class="access-empty-inline"><app-icon name="shield"></app-icon><span>{{ $t('ui.access.roles_empty') }}</span></div></section>
-          <section class="security-card security-session"><header class="security-card__head"><div><p class="eyebrow">{{ $t('ui.access.eyebrow_session') }}</p><h2>{{ $t('ui.access.session_title') }}</h2><p>{{ $t('ui.access.session_lead') }}</p></div><span class="config-badge"><app-icon name="lock"></app-icon> {{ $t('ui.access.server_badge') }}</span></header><form class="form-stack" novalidate @submit.prevent="saveSession"><div class="field" :class="{ 'field--invalid': sessionErrors.minutes }"><label for="session-minutes">{{ $t('ui.access.session_field') }}</label><div class="input-with-suffix"><input id="session-minutes" v-model.number="sessionDraft" type="number" min="5" max="1440" step="5" :disabled="!canManageSessions" @blur="validateSession"><span>{{ $t('ui.access.minutes_suffix') }}</span></div><p class="field__hint">{{ $t('ui.access.session_hint') }}</p><p v-if="sessionErrors.minutes" class="field__error">{{ sessionErrors.minutes }}</p><p v-if="sessionErrors.general" class="field__error">{{ sessionErrors.general }}</p></div><div v-if="!canManageSessions" class="form-note"><app-icon name="lock"></app-icon><p>{{ $t('ui.access.session_locked') }}</p></div><div class="security-form-foot"><span class="field__hint">{{ $t('ui.access.session_current', { minutes: sessionMinutes }) }}</span><button v-if="canManageSessions" type="submit" class="btn btn--secondary" :disabled="sessionSaving">{{ sessionSaving ? $t('ui.common.saving') : $t('ui.access.save_prefs') }}</button></div></form></section></div>
+        <header class="access-security-head"><h2 id="access-security-title">{{ $t('ui.access.security_title') }}</h2></header>
+        <div class="security-layout"><section class="security-card security-roles"><header class="security-card__head"><div><h2>{{ $t('ui.access.roles_title') }}</h2><p>{{ $t('ui.access.roles_lead') }}</p></div><button v-if="canManageRoles" type="button" class="btn btn--primary btn--small" @click="openCreateRole"><app-icon name="plus"></app-icon> {{ $t('ui.access.new_role') }}</button></header><div v-if="roles.length" class="role-list"><article v-for="role in roles" :key="role.id" class="role-row"><span class="role-row__icon"><app-icon name="shield"></app-icon></span><div class="role-row__copy"><div><strong>{{ role.name }}</strong><span v-if="isBuiltIn(role)" class="role-badge">{{ $t('ui.access.role_builtin') }}</span></div><small>{{ $t('ui.access.role_meta', { permissions: $t('ui.access.perm_count', { count: rolePermissionCount(role) }), accounts: $t('ui.access.role_accounts', { count: roleAccountCount(role) }) }) }}</small><button v-if="canManageRoles && canAssign(role) && !isBuiltIn(role)" type="button" class="text-button" :aria-label="$t('ui.access.edit_role_aria', { name: role.name })" @click="openEditRole(role)">{{ $t('ui.access.edit_role') }}</button><button v-else-if="canManageRoles" type="button" class="text-button" :aria-label="$t('ui.access.view_role_aria', { name: role.name })" @click="openRoleView(role)">{{ $t('ui.access.view_role') }}</button></article></div><div v-else class="access-empty-inline"><app-icon name="shield"></app-icon><span>{{ $t('ui.access.roles_empty') }}</span></div></section>
+          <section class="security-card security-session"><header class="security-card__head"><div><h2>{{ $t('ui.access.session_title') }}</h2></div></header><form class="form-stack" novalidate @submit.prevent="saveSession"><div class="field" :class="{ 'field--invalid': sessionErrors.minutes }"><label for="session-minutes">{{ $t('ui.access.session_field') }}</label><select id="session-minutes" v-model.number="sessionDraft" :disabled="!canManageSessions" @blur="validateSession"><option v-for="option in sessionOptions" :key="option.minutes" :value="option.minutes">{{ option.label }}</option></select><p v-if="sessionErrors.minutes" class="field__error">{{ sessionErrors.minutes }}</p><p v-if="sessionErrors.general" class="field__error">{{ sessionErrors.general }}</p></div><div v-if="!canManageSessions" class="form-note"><app-icon name="lock"></app-icon><p>{{ $t('ui.access.session_locked') }}</p></div><div class="security-form-foot"><button v-if="canManageSessions" type="submit" class="btn btn--primary" :disabled="sessionSaving || sessionDraft === sessionMinutes">{{ sessionSaving ? $t('ui.common.saving') : $t('ui.access.save_prefs') }}</button></div></form></section></div>
 
-        <section class="security-card permission-card"><header class="security-card__head"><div><p class="eyebrow">{{ $t('ui.access.eyebrow_catalog') }}</p><h2>{{ $t('ui.access.catalog_title') }}</h2><p>{{ $t('ui.access.catalog_lead') }}</p></div><span class="config-badge"><app-icon name="info"></app-icon> {{ $t('ui.access.modules_count', { count: catalog.length }) }}</span></header><div class="permission-matrix" :aria-label="$t('ui.access.catalog_aria')"><div v-for="module in catalog" :key="module.id" class="permission-module"><div class="permission-module__head"><span class="permission-module__icon"><app-icon :name="module.icon"></app-icon></span><div><strong>{{ module.label }}</strong><small>{{ $t('ui.access.perm_count', { count: module.permissions.length }) }}</small></div></div><div class="permission-options"><label v-for="permission in module.permissions" :key="permission.id" class="permission-option" :class="{ 'is-disabled': mutationDisabled(module, permission) || !canManageRoles }"><input type="checkbox" :checked="hasPermission(permission.id)" :disabled="mutationDisabled(module, permission) || !canManageRoles" @change="togglePermission(module, permission, $event.target.checked)"><span class="permission-option__box" aria-hidden="true"><app-icon name="check"></app-icon></span><span>{{ permission.label }}</span></label></div><p v-if="viewPermission(module) && !hasPermission(module.id + '.view')" class="permission-help"><app-icon name="info"></app-icon> {{ $t('ui.access.enable_view_module') }}</p></div></div></section>
-
-        <modal-shell :open="roleDialog.open" :title="roleDialog.mode === 'edit' ? $t('ui.access.edit_role') : $t('ui.access.new_role')" :eyebrow="$t('ui.access.eyebrow_rbac')" size="wide" @close="closeRoleDialog"><form id="access-role-form" class="form-stack" novalidate @submit.prevent="saveRole"><div class="field" :class="{ 'field--invalid': roleErrors.name }"><label for="access-role-name">{{ $t('ui.access.role_name') }}</label><div class="input-shell input-shell--plain"><app-icon name="shield"></app-icon><input id="access-role-name" v-model.trim="roleDraft.name" type="text" maxlength="80" @blur="validateRole"></div><p v-if="roleErrors.name" class="field__error">{{ roleErrors.name }}</p></div><div class="permission-matrix permission-matrix--editor"><div v-for="module in catalog" :key="module.id" class="permission-module"><div class="permission-module__head"><span class="permission-module__icon"><app-icon :name="module.icon"></app-icon></span><div><strong>{{ module.label }}</strong><small>{{ $t('ui.access.module_permissions') }}</small></div></div><div class="permission-options"><label v-for="permission in module.permissions" :key="permission.id" class="permission-option" :class="{ 'is-disabled': mutationDisabled(module, permission) }"><input type="checkbox" :checked="hasPermission(permission.id)" :disabled="mutationDisabled(module, permission)" @change="togglePermission(module, permission, $event.target.checked)"><span class="permission-option__box" aria-hidden="true"><app-icon name="check"></app-icon></span><span>{{ permission.label }}</span></label></div><p v-if="viewPermission(module) && !hasPermission(module.id + '.view')" class="permission-help"><app-icon name="info"></app-icon> {{ $t('ui.access.enable_view') }}</p></div></div><p v-if="roleErrors.general" class="form-error" role="alert"><app-icon name="alert"></app-icon>{{ roleErrors.general }}</p></form><template #footer><button type="button" class="btn btn--ghost" @click="closeRoleDialog">{{ $t('ui.common.cancel') }}</button><button type="submit" form="access-role-form" class="btn btn--primary" :disabled="roleSaving"><span v-if="roleSaving" class="spinner" aria-hidden="true"></span><app-icon v-else name="check"></app-icon>{{ roleSaving ? $t('ui.common.saving') : $t('ui.access.save_role') }}</button></template></modal-shell>
+        <modal-shell :open="roleDialog.open" :title="roleDraft.builtIn ? $t('ui.access.role_view') : (roleDialog.mode === 'edit' ? $t('ui.access.edit_role') : $t('ui.access.new_role'))" :eyebrow="$t('ui.access.eyebrow_rbac')" size="wide" @close="closeRoleDialog"><form id="access-role-form" class="form-stack" novalidate @submit.prevent="saveRole"><div class="field" :class="{ 'field--invalid': roleErrors.name }"><label for="access-role-name">{{ $t('ui.access.role_name') }}</label><div class="input-shell input-shell--plain"><app-icon name="shield"></app-icon><input id="access-role-name" v-model.trim="roleDraft.name" type="text" maxlength="80" :disabled="roleDraft.builtIn" @blur="validateRole"></div><p v-if="roleDraft.builtIn" class="cell-note">{{ $t(roleDraft.locked === 'permissions' ? 'ui.access.role_locked_note' : 'ui.access.role_view_note') }}</p><p v-if="roleErrors.name" class="field__error">{{ roleErrors.name }}</p></div><div class="permission-matrix permission-matrix--editor"><div v-for="module in catalog" :key="module.id" class="permission-module"><div class="permission-module__head"><span class="permission-module__icon"><app-icon :name="module.icon"></app-icon></span><div><strong>{{ module.label }}</strong><small>{{ $t('ui.access.module_permissions') }}</small></div></div><div class="permission-options"><label v-for="permission in module.permissions" :key="permission.id" class="permission-option" :class="{ 'is-disabled': roleDraft.builtIn || mutationDisabled(module, permission) }"><input type="checkbox" :checked="hasPermission(permission.id)" :disabled="roleDraft.builtIn || mutationDisabled(module, permission)" @change="togglePermission(module, permission, $event.target.checked)"><span class="permission-option__box" aria-hidden="true"><app-icon name="check"></app-icon></span><span>{{ permission.label }}</span></label></div><p v-if="viewPermission(module) && !hasPermission(module.id + '.view')" class="permission-help"><app-icon name="info"></app-icon> {{ $t('ui.access.enable_view') }}</p></div></div><p v-if="roleErrors.general" class="form-error" role="alert"><app-icon name="alert"></app-icon>{{ roleErrors.general }}</p></form><template #footer><button type="button" class="btn btn--ghost" @click="closeRoleDialog">{{ $t(roleDraft.builtIn ? 'ui.common.close' : 'ui.common.cancel') }}</button><button v-if="!roleDraft.builtIn" type="submit" form="access-role-form" class="btn btn--primary" :disabled="roleSaving"><span v-if="roleSaving" class="spinner" aria-hidden="true"></span><app-icon v-else name="check"></app-icon>{{ roleSaving ? $t('ui.common.saving') : $t('ui.access.save_role') }}</button></template></modal-shell>
       </section>
     `
   };

@@ -30,7 +30,7 @@ const ASSET = { id: '5a1e0c10-0001-4f10-9a10-000000000001', name: 'Router', quic
 const CASES = [
   { name: 'Phase6DataTransfer', props: {}, es: /Importación y exportación/, en: /Import and export/, esAction: /Analizar archivo/, enAction: /Analyze file/ },
   { name: 'Phase6BulkEditor', props: { open: true, ids: [] }, es: /Los campos no seleccionados conservan su valor/, en: /Unselected fields keep their value/, esAction: /Previsualizar/, enAction: /Preview/ },
-  { name: 'Phase6WarrantyCenter', props: {}, es: /Los vencimientos se calculan con los datos guardados en el servidor/, en: /Expiry dates are computed from the data stored on the server/, esAction: /Próximas a vencer/, enAction: /Expiring soon/ },
+  { name: 'Phase6WarrantyCenter', props: {}, es: /Garantías individuales/, en: /Individual warranties/, esAction: /Próximas a vencer/, enAction: /Expiring soon/ },
   { name: 'Phase6WarrantySettings', props: {}, es: /Aviso de vencimiento próximo/, en: /Upcoming expiry notice/, esAction: /Guardar preferencia/, enAction: /Save preference/ },
   { name: 'Phase6AssetWarranty', props: { asset: ASSET }, es: /Garantía individual/, en: /Individual warranty/, esAction: /Registrar garantía/, enAction: /Record warranty/ },
   { name: 'Phase6Attachments', props: { asset: ASSET }, es: /Adjuntos del activo/, en: /Asset attachments/, esAction: /Categoría documental/, enAction: /Document category/ }

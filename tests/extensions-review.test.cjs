@@ -206,7 +206,7 @@ test('a candidate without currentRevision never emits an undefined expectedVersi
   await review.instance.reviewLoad();
   review.instance.askApprove();
   assert.equal(review.instance.confirm.open, false);
-  assert.match(review.instance.action.error, /revisión/i);
+  assert.match(review.instance.action.error, /Actualiza antes de aprobar/i);
   assert.equal(review.requests.filter((entry) => entry.path.endsWith('/approve')).length, 0);
 });
 
@@ -300,10 +300,10 @@ test('review refuses approval without validation and explains the server trust n
     throw new Error('unexpected ' + requestPath);
   });
   await review.instance.reviewLoad();
-  assert.match(review.instance.detailTrustNotice(), /proceso restringido/);
+  assert.match(review.instance.detailTrustNotice(), /corre aparte/);
   review.instance.askApprove();
   assert.equal(review.instance.confirm.open, false);
-  assert.match(review.instance.action.error, /validación/i);
+  assert.match(review.instance.action.error, /no pasó la comprobación/i);
   assert.equal(review.requests.filter((entry) => entry.path.endsWith('/approve')).length, 0);
 });
 
@@ -324,7 +324,7 @@ test('review displays canonical host permission, migration and trust metadata', 
   review.setHandler((path) => Promise.resolve(path.endsWith('/candidates') ? { items: [] } : candidateDetail()));
   await review.instance.reviewLoad();
   assert.equal(review.instance.permissionLabel('ext_demo.page'), 'Ver página');
-  assert.match(review.instance.detailTrustNotice(), /proceso restringido/);
+  assert.match(review.instance.detailTrustNotice(), /corre aparte/);
   assert.notEqual(review.instance.detailTrustNotice(), review.instance.detail.trust.statement);
   assert.deepEqual(review.instance.detail.permissionDelta.core, ['assets.view']);
   assert.equal(review.instance.detail.migrationPlan.steps[0].handler, 'm2');
@@ -338,7 +338,7 @@ test('passing validation must bind the exact candidate digest and SDK', async ()
   await review.instance.reviewLoad();
   review.instance.askApprove();
   assert.equal(review.instance.confirm.open, false);
-  assert.match(review.instance.action.error, /validación/i);
+  assert.match(review.instance.action.error, /no pasó la comprobación/i);
   assert.equal(review.requests.filter((request) => request.path.endsWith('/approve')).length, 0);
 });
 
@@ -357,8 +357,11 @@ test('rendered human review shows exact digest, permission additions, migrations
   const textOf = (node) => [node.text || '', ...(node.children || []).map(textOf)].join(' ');
   const text = textOf(mounted.root);
   for (const expected of [digest('c'), 'ext_demo.page', 'Ver página', 'Abre la página.', 'assets.view', 'm2',
-    'proceso restringido', 'Panel demo', 'inspect', 'records', 'periodic', 'registry', 'itsm-extension-validator:1', 'docker']) {
+    'corre aparte', 'Panel demo', 'inspect', 'records', 'periodic', 'registry']) {
     assert.ok(text.includes(expected), 'review renders ' + expected);
+  }
+  for (const hidden of ['itsm-extension-validator:1', 'docker']) {
+    assert.ok(!text.includes(hidden), 'review hides internal runtime detail ' + hidden);
   }
   assert.ok(!text.includes('not review copy'));
   assert.deepEqual(mounted.errors.map((error) => error.message), []);
@@ -394,13 +397,13 @@ test('status facts read the backend status contract exactly', () => {
   assert.equal(facts['Almacenamiento'], 'Base SQLite propia · 2.0 MB');
   assert.equal(facts['Esquema de datos'], '3');
   assert.equal(facts['Eventos'], 'Detenidos en 41 · handler_failed');
-  assert.equal(facts['Entorno restringido'], 'No disponible · landlock ABI 3 < 4');
+  assert.equal(facts['Aislamiento'], 'No disponible · landlock ABI 3 < 4');
   Object.assign(review.instance.status.byId.demo.data, { eventCursor: 7, stalled: false });
   review.instance.status.byId.demo.data.events = { cursor: 7, stalled: false, lastError: null, state: 'active' };
   review.instance.status.byId.demo.data.sandbox = { available: true, landlockAbi: 10, arch: 'x86_64', detail: 'ok' };
   const active = Object.fromEntries(review.instance.statusFacts(item).map((fact) => [fact.label, fact.value]));
   assert.equal(active['Eventos'], 'Al día · cursor 7');
-  assert.equal(active['Entorno restringido'], 'Disponible · Landlock ABI 10');
+  assert.equal(active['Aislamiento'], 'Activo');
 });
 
 test('review page trust copy describes the v2 isolation model, not in-process code', () => {
@@ -409,7 +412,7 @@ test('review page trust copy describes the v2 isolation model, not in-process co
   // the key references that select it.
   const copy = read('assets/js/extensions.js') + '\n' + read('assets/i18n/es.json');
   assert.doesNotMatch(copy, /dentro del proceso del host con los permisos del servidor/);
-  assert.match(copy, /proceso restringido/);
+  assert.match(copy, /corre aparte/);
   assert.match(copy, /base SQLite propia/i);
   assert.match(copy, /ui\.extensions\.review\.trust_sandboxed_detail/);
 });

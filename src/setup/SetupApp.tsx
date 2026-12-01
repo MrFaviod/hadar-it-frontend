@@ -14,12 +14,11 @@ import {
   type SectionDetail,
   type SectionId,
   type SectionInput,
-  type SectionPreview,
   type SetupClient,
   type SetupReport,
   type SetupSession,
   type StorageDiagnosticCode,
-  type StorageProbe,
+  type StorageStatus,
   type StorageSummary,
 } from './client';
 import { appliedSection } from './section-status';
@@ -31,8 +30,8 @@ import {
   type OwnerFormCode,
   type OwnerFormState,
 } from './owner-form';
-import { ConfigurationPanel, FinishPanel, VerifyPanel } from './sections';
-import { loadTranslator, type Translator } from './strings';
+import { ConfigurationPanel, FinishPanel, SetupSummary, VerifyPanel } from './sections';
+import { displayLocale, loadTranslator, modelLabel, setLocale, type Translator } from './strings';
 
 // The first-start wizard. It is a sibling of the legacy host, never a Vue view:
 // Vue would start AssetAccess against an installation with no database and
@@ -51,11 +50,32 @@ const STEPS = [
 ] as const;
 
 type StepKey = typeof STEPS[number]['key'];
-type StepStatus = 'done' | 'active' | 'pending';
+type StepStatus = 'done' | 'active' | 'pending' | 'skipped';
 type Step = 'claim' | 'claimed';
 type Panel = 'ai' | 'storage' | 'owner' | 'configure' | 'verify' | 'finish';
 type FormCode = AiDiagnosticCode | 'form-incomplete';
-type FocusTarget = 'receipt' | 'pending' | 'error' | 'assistant' | 'panel' | 'storage-error' | 'owner-error' | 'finish-error';
+type FocusTarget = 'receipt' | 'pending' | 'error' | 'panel' | 'storage-error' | 'owner-error' | 'finish-error';
+
+/** The step each visible panel belongs to; the counter reads this, never a guess. */
+const PANEL_STEP: Record<Panel, StepKey> = {
+  ai: 'ai',
+  storage: 'storage',
+  owner: 'owner',
+  configure: 'configuration',
+  verify: 'verify',
+  finish: 'finish',
+};
+
+/** Nothing is behind the claim form yet: it is the first step, not a done one. */
+const CLAIM_STATUSES: Record<StepKey, StepStatus> = {
+  claim: 'active',
+  ai: 'pending',
+  storage: 'pending',
+  owner: 'pending',
+  configuration: 'pending',
+  verify: 'pending',
+  finish: 'pending',
+};
 
 interface SetupAppProps {
   initialSession?: SetupSession | null;
@@ -65,6 +85,7 @@ interface SetupAppProps {
 function claimMessage(result: Extract<ClaimResult, { ok: false }>, t: Translator): string {
   switch (result.code) {
     case 'invalid': return t('ui.setup.claim.invalid');
+    case 'origin': return t('ui.setup.claim.origin');
     case 'locked': return t('ui.setup.claim.locked');
     case 'unavailable':
     case 'network':
@@ -112,6 +133,19 @@ function storageMessage(code: StorageDiagnosticCode, t: Translator): string {
   }
 }
 
+/** The engine the deployment ships, as a word a person reads, never a driver. */
+function engineName(engine: string | null, t: Translator): string {
+  if (engine === 'sqlite') return t('ui.setup.storage.engine_sqlite');
+  if (engine === 'postgresql') return t('ui.setup.storage.engine_postgres');
+  return engine ?? '—';
+}
+
+function engineIncluded(engine: string | null, t: Translator): string {
+  return engine === 'sqlite'
+    ? t('ui.setup.storage.included_sqlite')
+    : t('ui.setup.storage.included_postgres');
+}
+
 function ownerMessage(code: OwnerFormCode | OwnerFailureCode, t: Translator): string {
   switch (code) {
     case 'required': return t('ui.setup.owner.required');
@@ -126,6 +160,101 @@ function ownerMessage(code: OwnerFormCode | OwnerFailureCode, t: Translator): st
     case 'timeout': return t('ui.setup.owner.error.timeout');
     case 'invalid-response': return t('ui.setup.owner.error.invalid_response');
     default: return t('ui.setup.owner.error.unavailable');
+  }
+}
+
+/** The one control the wizard reuses on every step: a native language select. */
+function LocaleField({ t, onChange }: { t: Translator; onChange: (tag: string) => void }) {
+  return (
+    <label className="locale-select">
+      <span className="locale-select__label">{t('ui.i18n.language')}</span>
+      <select
+        className="locale-select__control"
+        value={displayLocale()}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="es">Español</option>
+        <option value="en">English</option>
+      </select>
+    </label>
+  );
+}
+
+/**
+ * Wizard chrome: the same bar the login renders, so the language select stays
+ * in the shell instead of inside the form. Every wizard screen shows it once.
+ */
+function SetupChrome({ t, onChange }: { t: Translator; onChange: (tag: string) => void }) {
+  return (
+    <header className="login__chrome">
+      <div className="login__brand">
+        <img src="assets/svg/logo.svg" width={40} height={40} alt="" />
+        <span>{t('ui.shell.brand')}</span>
+      </div>
+      <div className="login__actions">
+        <LocaleField t={t} onChange={onChange} />
+      </div>
+    </header>
+  );
+}
+
+/**
+ * One line and one segmented bar. The line carries the position only: the
+ * heading below names the step, so the two can never contradict each other.
+ */
+function SetupProgress({ t, index, statuses, noteSkipped = false }: {
+  t: Translator;
+  index: number;
+  statuses: Record<StepKey, StepStatus>;
+  /**
+   * The amber segment explains itself; the line is only worth its space on the
+   * step right after the decision, where the reader has just left the AI form.
+   * Every later step repeats a decision already taken and shown in the summary.
+   */
+  noteSkipped?: boolean;
+}) {
+  return (
+    <section className="setup-progress" aria-labelledby="setup-steps-title">
+      <h2 id="setup-steps-title" className="sr-only">{t('ui.setup.steps.title')}</h2>
+      <p className="setup-progress__label" aria-hidden="true">
+        {t('ui.setup.steps.counter', { n: index + 1, total: STEPS.length })}
+      </p>
+      <ol className="setup-steps">
+        {STEPS.map((entry) => {
+          const status = statuses[entry.key];
+          return (
+            <li
+              className={`setup-step setup-step--${status}`}
+              key={entry.key}
+              data-setup-progress={entry.key}
+              data-setup-step={status}
+              aria-current={status === 'active' ? 'step' : undefined}
+              title={t(entry.label)}
+            >
+              <span className="sr-only">{t(entry.label)}: {stepStatusLabel(status, t)}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {noteSkipped && STEPS.some((entry) => statuses[entry.key] === 'skipped') ? (
+        <p className="setup-progress__skipped" data-setup-progress-skipped>
+          {t('ui.setup.steps.skipped_line', {
+            steps: STEPS.filter((entry) => statuses[entry.key] === 'skipped')
+              .map((entry) => t(entry.label))
+              .join(', '),
+          })}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function stepStatusLabel(status: StepStatus, t: Translator): string {
+  switch (status) {
+    case 'done': return t('ui.setup.steps.done');
+    case 'active': return t('ui.setup.steps.active');
+    case 'skipped': return t('ui.setup.steps.skipped');
+    default: return t('ui.setup.steps.pending');
   }
 }
 
@@ -160,25 +289,16 @@ function stepStatuses(state: string, panel: Panel, aiDeferred: boolean): Record<
     complete: 5,
   };
   const current = rank[state] ?? 0;
-  const ai: StepStatus = aiDeferred || current < 1
-    ? (panel === 'ai' ? 'active' : 'pending')
-    : 'done';
-  const storage: StepStatus = current >= 2
-    ? 'done'
-    : current === 1 ? (panel === 'storage' ? 'active' : 'pending') : 'pending';
-  const owner: StepStatus = current >= 3
-    ? 'done'
-    : current === 2 ? (panel === 'owner' ? 'active' : 'pending') : 'pending';
-  const configuration: StepStatus = current >= 5
-    ? 'done'
-    : current === 4 ? (panel === 'configure' ? 'active' : 'pending') : 'pending';
-  const verify: StepStatus = state === 'complete' || panel === 'finish'
-    ? 'done'
-    : current >= 4 ? (panel === 'verify' ? 'active' : 'pending') : 'pending';
-  const finish: StepStatus = state === 'complete'
-    ? 'done'
-    : panel === 'finish' ? 'active' : 'pending';
-  return {
+  // A deferred provider is a decision, not a chore left pending.
+  const ai: StepStatus = aiDeferred
+    ? 'skipped'
+    : current >= 1 ? 'done' : panel === 'ai' ? 'active' : 'pending';
+  const storage: StepStatus = current >= 2 ? 'done' : current === 1 && panel === 'storage' ? 'active' : 'pending';
+  const owner: StepStatus = current >= 3 ? 'done' : current === 2 && panel === 'owner' ? 'active' : 'pending';
+  const configuration: StepStatus = current >= 5 ? 'done' : current === 4 && panel === 'configure' ? 'active' : 'pending';
+  const verify: StepStatus = panel === 'finish' || state === 'complete' ? 'done' : panel === 'verify' && current >= 4 ? 'active' : 'pending';
+  const finish: StepStatus = state === 'complete' ? 'done' : panel === 'finish' ? 'active' : 'pending';
+  const statuses: Record<StepKey, StepStatus> = {
     claim: 'done',
     ai,
     storage,
@@ -187,6 +307,11 @@ function stepStatuses(state: string, panel: Panel, aiDeferred: boolean): Record<
     verify,
     finish,
   };
+  // The panel on screen is the step in progress, even when the service already
+  // accepted that step's write: its receipt is still waiting for "Continue".
+  const here = PANEL_STEP[panel];
+  if (statuses[here] !== 'skipped') statuses[here] = 'active';
+  return statuses;
 }
 
 export function SetupApp({ initialSession = null, client = setupClient }: SetupAppProps) {
@@ -202,35 +327,30 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
   const [attempts, setAttempts] = useState<number | null>(null);
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
+  const [models, setModels] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
+  const [discoverError, setDiscoverError] = useState<AiDiagnosticCode | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [verifying, setVerifying] = useState(false);
   const [deferring, setDeferring] = useState(false);
   const [aiError, setAiError] = useState<FormCode | null>(null);
   const [keyMissing, setKeyMissing] = useState(false);
   const [receipt, setReceipt] = useState<AiReceipt | null>(null);
-  const [question, setQuestion] = useState('');
-  const [asking, setAsking] = useState(false);
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [answerTools, setAnswerTools] = useState<string[]>([]);
-  const [answerLatency, setAnswerLatency] = useState<number | null>(null);
-  const [assistantError, setAssistantError] = useState<FormCode | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget } | null>(null);
 
-  const [engine, setEngine] = useState<'postgresql' | 'sqlite'>('postgresql');
   const [databaseUrl, setDatabaseUrl] = useState('');
-  const [checkedUrl, setCheckedUrl] = useState<string | null>(null);
-  const [probe, setProbe] = useState<StorageProbe | null>(null);
   const [storageError, setStorageError] = useState<StorageDiagnosticCode | null>(null);
   const [storageRequired, setStorageRequired] = useState(false);
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [storageSummary, setStorageSummary] = useState<StorageSummary | null>(null);
+  const [storageStatus, setStorageStatus] = useState<StorageStatus | null>(null);
+  const [storageStatusChecked, setStorageStatusChecked] = useState(false);
 
   const [ownerForm, setOwnerForm] = useState<OwnerFormState>(emptyOwnerForm);
   const [ownerError, setOwnerError] = useState<OwnerFormCode | OwnerFailureCode | null>(null);
   const [creatingOwner, setCreatingOwner] = useState(false);
   const [ownerReceipt, setOwnerReceipt] = useState<{ username: string; displayName: string } | null>(null);
-  const [ownerAi, setOwnerAi] = useState<'transferred' | 'pending' | null>(null);
 
   const [aiDeferred, setAiDeferred] = useState(initialSession?.state === 'ai_deferred');
   const [sections, setSections] = useState<SectionDetail[]>([]);
@@ -238,7 +358,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
   const [configurationLoading, setConfigurationLoading] = useState(false);
   const [configurationError, setConfigurationError] = useState<ConfigurationDiagnosticCode | null>(null);
   const [configBusy, setConfigBusy] = useState<SectionId | null>(null);
-  const [previews, setPreviews] = useState<Partial<Record<SectionId, SectionPreview>>>({});
   const [receipts, setReceipts] = useState<Partial<Record<SectionId, SectionDecision>>>({});
   const [verifyingInstallation, setVerifyingInstallation] = useState(false);
   const [checklist, setChecklist] = useState<Checklist | null>(null);
@@ -259,9 +378,7 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
   const heading = useRef<HTMLHeadingElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
   const aiErrorRef = useRef<HTMLDivElement>(null);
-  const receiptHeading = useRef<HTMLHeadingElement>(null);
   const pendingNotice = useRef<HTMLElement>(null);
-  const assistantErrorRef = useRef<HTMLParagraphElement>(null);
   const storageErrorRef = useRef<HTMLDivElement>(null);
   const ownerErrorRef = useRef<HTMLDivElement>(null);
   const ownerReceiptRef = useRef<HTMLHeadingElement>(null);
@@ -316,6 +433,20 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     if (step === 'claimed') heading.current?.focus();
   }, [step]);
 
+  // The deployment may already carry its database: the wizard asks once and,
+  // when it does, stops offering an engine and a URL it must not override.
+  useEffect(() => {
+    if (step !== 'claimed' || storageStatus !== null) return;
+    let active = true;
+    void client.getStorageStatus().then((result) => {
+      if (!active) return;
+      setStorageStatusChecked(true);
+      if (!result.ok) return;
+      setStorageStatus(result.status);
+    });
+    return () => { active = false; };
+  }, [client, step, storageStatus]);
+
   useEffect(() => {
     // A rejected credential is announced where the operator is: the summary is
     // the alert, and it takes focus so a keyboard user hears the reason before
@@ -339,15 +470,36 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     if (step === 'claimed') panelHeading.current?.focus();
   }, [panel, step]);
 
+  const lookupKey = useRef<string | null>(null);
+  useEffect(() => {
+    // Two filled fields are enough: the model list is read from the provider
+    // once the key looks complete, so nobody has to find a "search" button
+    // first. A failed lookup stays put until one of the two fields changes.
+    if (step !== 'claimed' || panel !== 'ai' || state === 'ai_configured' || aiDeferred || keyMissing) return;
+    if (discovering || discoverError || models.length > 0) return;
+    const base = baseUrl.trim();
+    const key = apiKey.trim();
+    if (!base || key.length < 8) return;
+    const pair = `${base}\n${key}`;
+    if (lookupKey.current === pair) return;
+    const timer = setTimeout(() => {
+      lookupKey.current = pair;
+      void findModels();
+    }, 400);
+    return () => clearTimeout(timer);
+    // findModels is a declaration in this component; the guard above is what
+    // keeps this effect from running twice for one field pair.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, panel, state, aiDeferred, keyMissing, discovering, discoverError, models.length, baseUrl, apiKey]);
+
   useEffect(() => {
     // A state change and its focus target are committed together, so the
     // refs below exist by the time this runs. Clearing the request keeps the
     // user's own focus afterwards.
     if (!focusRequest) return;
-    if (focusRequest.target === 'receipt') receiptHeading.current?.focus();
+    if (focusRequest.target === 'receipt') panelHeading.current?.focus();
     if (focusRequest.target === 'pending') pendingNotice.current?.focus();
     if (focusRequest.target === 'error') aiErrorRef.current?.focus();
-    if (focusRequest.target === 'assistant') assistantErrorRef.current?.focus();
     if (focusRequest.target === 'panel') panelHeading.current?.focus();
     if (focusRequest.target === 'storage-error') storageErrorRef.current?.focus();
     if (focusRequest.target === 'owner-error') ownerErrorRef.current?.focus();
@@ -361,8 +513,26 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     if (completed || state === 'complete') completeHeading.current?.focus();
   }, [completed, state]);
 
+  useEffect(() => {
+    // Two filled fields are the request: the provider's model list arrives
+    // without a separate "search" click. A single model is picked for them.
+    if (step !== 'claimed' || panel !== 'ai') return;
+    if (state === 'ai_configured' || state === 'ai_deferred' || keyMissing) return;
+    if (discovering || discoverError || models.length > 0) return;
+    const base = baseUrl.trim();
+    if (!base || apiKey.trim().length < 6) return;
+    const timer = setTimeout(() => { void findModels(); }, 500);
+    return () => clearTimeout(timer);
+  }, [step, panel, state, keyMissing, discovering, discoverError, models.length, baseUrl, apiKey]);
+
   if (!t) {
     return <main className="login setup" aria-busy="true" data-setup-wizard="loading" />;
+  }
+
+  // The wizard stays mounted: only the translator behind `t` is replaced.
+  async function changeLocale(tag: string) {
+    const loaded = await setLocale(tag);
+    if (loaded) setT(() => loaded);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -393,6 +563,30 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
       setLocked(true);
     }
     // The alert is the next thing to read; the effect focuses it once rendered.
+  }
+
+  async function findModels() {
+    if (discovering || verifying || deferring || keyMissing) return;
+    const base = baseUrl.trim();
+    if (!base || !apiKey) {
+      setAiError('form-incomplete');
+      setFocusRequest({ target: 'error' });
+      return;
+    }
+    setDiscovering(true);
+    setAiError(null);
+    setDiscoverError(null);
+    setModels([]);
+    setModel('');
+    const result = await client.discoverModels({ baseUrl: base, apiKey });
+    setDiscovering(false);
+    if (!result.ok) {
+      setDiscoverError(result.code);
+      return;
+    }
+    setModels(result.models);
+    // One model is not a choice: it is already the one this key serves.
+    if (result.models.length === 1) setModel(result.models[0]);
   }
 
   async function verifyProvider(event: FormEvent<HTMLFormElement>) {
@@ -444,10 +638,13 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setFocusRequest({ target: 'error' });
   }
 
-  async function checkDatabase() {
+  // One path for the database the deployment already ships: probe it, adopt it
+  // and keep the result on screen. Both requests send an empty body, so the
+  // server uses ITSM_DATABASE_URL; no address is typed here.
+  async function prepareIncludedDatabase(databaseUrl?: string) {
     if (checking || applying) return;
-    const url = databaseUrl.trim();
-    if (!url) {
+    const url = (databaseUrl ?? '').trim();
+    if (databaseUrl !== undefined && !url) {
       setStorageRequired(true);
       setStorageError(null);
       return;
@@ -455,32 +652,28 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setChecking(true);
     setStorageRequired(false);
     setStorageError(null);
-    setProbe(null);
-    setCheckedUrl(url);
-    const result = await client.checkStorage(url);
+    const check = await client.checkStorage(url || undefined);
     setChecking(false);
-    if (!result.ok) {
-      setStorageError(result.code);
+    if (!check.ok) {
+      setStorageError(check.code);
       setFocusRequest({ target: 'storage-error' });
       return;
     }
-    setProbe(result.probe);
-  }
-
-  async function applyDatabase() {
-    if (checking || applying) return;
-    const url = checkedUrl;
-    if (!probe || !url || !canApply) return;
+    if (!check.probe.reachable) {
+      setStorageError('unavailable');
+      setFocusRequest({ target: 'storage-error' });
+      return;
+    }
+    if (check.probe.classification === 'foreign' || !check.probe.adoptable) {
+      setStorageError('database_not_adoptable');
+      setFocusRequest({ target: 'storage-error' });
+      return;
+    }
     setApplying(true);
-    setStorageError(null);
-    const result = await client.applyStorage(url);
+    const result = await client.applyStorage(url || undefined);
     setApplying(false);
-    // The URL is not a field of the wizard after the request: external
-    // databases stay as a read-only summary, and the field disappears either
-    // way so a later reload cannot resubmit it.
+    // The address is not kept after the request: a reload must not resend it.
     setDatabaseUrl('');
-    setProbe(null);
-    setCheckedUrl(null);
     if (!result.ok) {
       setStorageError(result.code);
       setFocusRequest({ target: 'storage-error' });
@@ -488,11 +681,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     }
     setState(result.state);
     setStorageSummary(result.storage);
-    if (result.storage.configSource === 'external') {
-      // The environment pinned this database; the wizard can only show it.
-      return;
-    }
-    setPanel('owner');
   }
 
   async function createOwnerAccount(event: FormEvent<HTMLFormElement>) {
@@ -518,7 +706,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     }
     setState(result.state);
     setOwnerReceipt(result.owner);
-    setOwnerAi(result.ai);
     // The installation has an owner; the wizard now configures it and verifies
     // the result, so this is not a terminal "done" panel.
     setPanel('configure');
@@ -562,19 +749,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setSections(results.flatMap((result) => (result.ok ? [result.section] : [])));
   }
 
-  async function previewConfiguration(section: SectionId, values: SectionInput) {
-    if (configBusy) return;
-    setConfigBusy(section);
-    setConfigurationError(null);
-    const result = await client.previewSection(section, values);
-    setConfigBusy(null);
-    if (!result.ok) {
-      setConfigurationError(result.code);
-      return;
-    }
-    setPreviews((current) => ({ ...current, [section]: result.preview }));
-  }
-
   async function applyConfiguration(section: SectionId, values: SectionInput) {
     if (configBusy) return;
     setConfigBusy(section);
@@ -593,11 +767,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setSections((current) => current.map((entry) => (entry.section === section
       ? appliedSection(entry, result.receipt, refreshed.ok ? refreshed.section : null)
       : entry)));
-    setPreviews((current) => {
-      const next = { ...current };
-      delete next[section];
-      return next;
-    });
     setReceipts((current) => ({ ...current, [section]: result.receipt }));
   }
 
@@ -619,11 +788,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setSections((current) => current.map((entry) => (entry.section === section
       ? appliedSection(entry, result.receipt, refreshed.ok ? refreshed.section : null)
       : entry)));
-    setPreviews((current) => {
-      const next = { ...current };
-      delete next[section];
-      return next;
-    });
     setReceipts((current) => ({ ...current, [section]: result.receipt }));
   }
 
@@ -643,11 +807,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setSections((current) => current.map((entry) => (entry.section === section
       ? { ...entry, status: 'postponed' }
       : entry)));
-    setPreviews((current) => {
-      const next = { ...current };
-      delete next[section];
-      return next;
-    });
     setReceipts((current) => {
       const next = { ...current };
       delete next[section];
@@ -781,66 +940,21 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
     setTimeout(() => URL.revokeObjectURL(url), 0);
   }
 
-  async function ask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (asking) return;
-    await askQuestion(question.trim());
-  }
-
-  /** One assistant call shared by the AI step and the configuration panel. */
-  async function askQuestion(value: string) {
-    if (asking) return;
-    if (!value) {
-      setAssistantError('form-incomplete');
-      if (panel === 'ai') {
-        setFocusRequest({ target: 'assistant' });
-        // The alert mounts in this commit; the frame callback finds it even
-        // when the effect ran before the portal's ref was attached.
-        requestAnimationFrame(() => assistantErrorRef.current?.focus());
-      }
-      return;
-    }
-    setAsking(true);
-    setAssistantError(null);
-    const result = await client.askAssistant(value);
-    setAsking(false);
-    if (result.ok) {
-      setAnswer(result.answer);
-      setAnswerTools(result.tools);
-      setAnswerLatency(result.latencyMs);
-      setQuestion('');
-      return;
-    }
-    setAssistantError(result.code);
-    if (panel === 'ai') setFocusRequest({ target: 'assistant' });
-  }
-
   const claimAlert = message ?? (resumeFailed ? t('ui.setup.resume.failed') : null);
   const describedBy = claimAlert ? 'setup-credential-hint setup-message' : 'setup-credential-hint';
+  const lead = t('ui.setup.lead');
   const statuses = stepStatuses(state, panel, aiDeferred);
-  const canApply = probe !== null
-    && probe.reachable
-    && probe.adoptable
-    && (probe.classification === 'empty' || probe.classification === 'ours')
-    && checkedUrl !== null
-    && checkedUrl === databaseUrl.trim()
-    && !checking
-    && !applying;
   // The production backup is the only requirement a person may accept as a
   // risk; it stays on offer until the checklist records that acceptance. A
   // policy the service recorded as ``declared`` already answered the item, so
   // accepting a risk is no longer on offer for it.
   const riskItem = checklist?.items.find((item) => item.id === 'backup_policy_declared'
     && item.required && !item.acceptedRisk && item.status !== 'passed' && item.status !== 'declared') ?? null;
-  const badge = (status: StepStatus) => t!(
-    status === 'done' ? 'ui.setup.steps.done'
-      : status === 'active' ? 'ui.setup.steps.active'
-        : 'ui.setup.steps.pending',
-  );
 
   if (completed || state === 'complete') {
     return (
       <main className="login setup" aria-labelledby="setup-complete-title" data-setup-complete>
+        <SetupChrome t={t} onChange={(tag) => { void changeLocale(tag); }} />
         <div className="login__panel">
           <div className="login__form-wrap">
             <h1
@@ -851,15 +965,8 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
             >
               {t('ui.setup.complete.title')}
             </h1>
-            <p className="setup__lead">{t('ui.setup.complete.lead')}</p>
-            <div className="setup__messages" aria-live="polite" aria-atomic="true" role="status" data-setup-complete-status>
-              <p className="field__hint">{t('ui.setup.complete.report')}</p>
-              {completed?.digest ? (
-                <p className="field__hint" data-setup-complete-digest>
-                  {t('ui.setup.complete.digest')} <code>{completed.digest}</code>
-                </p>
-              ) : null}
-            </div>
+            <p className="sr-only" aria-live="polite" role="status" data-setup-complete-status>{t('ui.setup.complete.title')}</p>
+            {report ? <SetupSummary t={t} report={report} /> : null}
             <a className="btn btn--primary login-submit" href="/" data-setup-complete-link>
               {t('ui.setup.complete.link')}
             </a>
@@ -870,54 +977,37 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
   }
 
   if (step === 'claimed') {
-    const configured = state === 'ai_configured';
+    const configured = state === 'ai_configured' || receipt?.status === 'configured';
     const deferred = state === 'ai_deferred';
-    const aiBusy = verifying || deferring;
+    const aiBusy = verifying || deferring || discovering;
     const incomplete = aiError === 'form-incomplete';
     // One empty field must not mark the other two invalid.
     const baseInvalid = incomplete && !baseUrl.trim();
     const modelInvalid = incomplete && !model.trim();
     const keyInvalid = incomplete && !apiKey;
     const fieldInvalid = baseInvalid;
-    const fieldDescribedBy = baseInvalid ? 'setup-ai-base-hint setup-ai-error' : 'setup-ai-base-hint';
-    const keyDescribedBy = keyInvalid ? 'setup-ai-key-hint setup-ai-error' : 'setup-ai-key-hint';
+    const baseHint = t('ui.setup.ai.base_url_hint');
+    const keyHint = t('ui.setup.ai.api_key_hint');
+    // The model selector has nothing to offer until the address and the key
+    // are there; say so under the field instead of leaving a dead control.
+    const modelHint = !baseUrl.trim() || !apiKey ? t('ui.setup.ai.models_hint') : '';
+    const fieldDescribedBy = [baseHint ? 'setup-ai-base-hint' : null, baseInvalid ? 'setup-ai-error' : null].filter(Boolean).join(' ') || undefined;
+    const keyDescribedBy = [keyHint ? 'setup-ai-key-hint' : null, keyInvalid ? 'setup-ai-error' : null].filter(Boolean).join(' ') || undefined;
     const external = storageSummary?.configSource === 'external' ? storageSummary : null;
-    const classificationText = probe === null ? '' : t(
-      probe.classification === 'empty' ? 'ui.setup.storage.class_empty'
-        : probe.classification === 'ours' ? 'ui.setup.storage.class_ours'
-          : probe.classification === 'foreign' ? 'ui.setup.storage.class_foreign'
-            : 'ui.setup.storage.class_unreachable',
-    );
 
     return (
       <main className="login setup" aria-labelledby="setup-title" data-setup-wizard="claimed">
+        <SetupChrome t={t} onChange={(tag) => { void changeLocale(tag); }} />
         <div className="login__panel">
           <div className="login__form-wrap">
             <h1 id="setup-title" tabIndex={-1} ref={heading}>{t('ui.setup.claimed.title')}</h1>
-            <p className="setup__lead">{t('ui.setup.claimed.lead')}</p>
-            <p className="setup__state">
-              <span>{t('ui.setup.state.label')}</span>
-              <span className="setup__state-value" data-setup-state>{state || 'claimed'}</span>
-            </p>
-            <section aria-labelledby="setup-steps-title">
-              <h2 id="setup-steps-title">{t('ui.setup.steps.title')}</h2>
-              <ol className="setup-steps">
-                {STEPS.map((entry) => {
-                  const status = statuses[entry.key];
-                  return (
-                    <li
-                      className={`setup-step setup-step--${status}`}
-                      key={entry.key}
-                      data-setup-progress={entry.key}
-                      data-setup-step={status}
-                    >
-                      <span>{t(entry.label)}</span>
-                      <span className="setup-step__badge" role="status">{badge(status)}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
+            <SetupProgress
+              t={t}
+              index={STEPS.findIndex((entry) => entry.key === PANEL_STEP[panel])}
+              statuses={statuses}
+              noteSkipped={panel === 'storage'}
+            />
+            {lead ? <p className="setup__lead">{lead}</p> : null}
             <div className="setup__messages" aria-live="polite" aria-atomic="true">
               {claimAlert ? (
                 <div className="form-alert" id="setup-message" role="alert" tabIndex={-1} ref={claimMessageRef}>{claimAlert}</div>
@@ -926,8 +1016,9 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
 
             {panel === 'ai' ? (
               <section className="setup__ai" aria-labelledby="setup-ai-title" data-setup-panel="ai">
-                <h2 id="setup-ai-title" tabIndex={-1} ref={panelHeading}>{t('ui.setup.ai.title')}</h2>
-                <p className="setup__lead">{t('ui.setup.ai.lead')}</p>
+                <h2 id="setup-ai-title" tabIndex={-1} ref={panelHeading}>
+                  {configured ? t('ui.setup.ai.receipt_title') : t('ui.setup.ai.title')}
+                </h2>
 
                 {deferred ? (
                   <section
@@ -946,8 +1037,7 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                 ) : null}
 
                 {configured ? (
-                  <section aria-labelledby="setup-ai-receipt-title" data-setup-ai="configured">
-                    <h3 id="setup-ai-receipt-title" tabIndex={-1} ref={receiptHeading}>{t('ui.setup.ai.receipt_title')}</h3>
+                  <section aria-labelledby="setup-ai-title" data-setup-ai="configured">
                     {receipt ? (
                       <dl className="setup__receipt">
                         <div>
@@ -956,21 +1046,10 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                         </div>
                         <div>
                           <dt>{t('ui.setup.ai.receipt_model')}</dt>
-                          <dd data-setup-receipt="model">{receipt.model}</dd>
-                        </div>
-                        <div>
-                          <dt>{t('ui.setup.ai.receipt_tool')}</dt>
-                          <dd data-setup-receipt="tool">{receipt.tool ?? '—'}</dd>
-                        </div>
-                        <div>
-                          <dt>{t('ui.setup.ai.receipt_latency')}</dt>
-                          <dd data-setup-receipt="latency">
-                            {receipt.latencyMs === null ? '—' : t('ui.setup.ai.receipt_latency_value', { ms: receipt.latencyMs })}
-                          </dd>
+                          <dd data-setup-receipt="model">{modelLabel(receipt.model)}</dd>
                         </div>
                       </dl>
                     ) : null}
-                    <p className="form-note">{t('ui.setup.ai.receipt_note')}</p>
                     <div className="setup__ai-actions">
                       <button
                         className="btn btn--primary"
@@ -981,55 +1060,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                         {t('ui.setup.ai.continue_label')}
                       </button>
                     </div>
-                    <form className="login-form" noValidate onSubmit={ask} aria-busy={asking}>
-                      <h4>{t('ui.setup.ai.assistant_title')}</h4>
-                      <p className="setup__lead">{t('ui.setup.ai.assistant_lead')}</p>
-                      <div className={`field${assistantError === 'form-incomplete' ? ' field--invalid' : ''}`}>
-                        <label htmlFor="setup-assistant-question">{t('ui.setup.ai.assistant_label')}</label>
-                        <div className="input-shell">
-                          <input
-                            id="setup-assistant-question"
-                            type="text"
-                            name="question"
-                            autoComplete="off"
-                            maxLength={500}
-                            value={question}
-                            disabled={asking}
-                            aria-invalid={assistantError === 'form-incomplete' ? true : undefined}
-                            aria-describedby={assistantError ? 'setup-assistant-hint setup-assistant-error' : 'setup-assistant-hint'}
-                            onChange={(event) => setQuestion(event.target.value)}
-                          />
-                        </div>
-                        <p className="field__hint" id="setup-assistant-hint">{t('ui.setup.ai.assistant_hint')}</p>
-                      </div>
-                      <div className="setup__messages" aria-live="polite" aria-atomic="true">
-                        {asking ? <p className="form-note" role="status">{t('ui.setup.ai.assistant_progress')}</p> : null}
-                        {assistantError ? (
-                          <p className="form-alert" id="setup-assistant-error" role="alert" tabIndex={-1} ref={assistantErrorRef}>
-                            {aiMessage(assistantError, t)}
-                          </p>
-                        ) : null}
-                      </div>
-                      <button className="btn btn--primary" type="submit" id="setup-assistant-submit" disabled={asking}>
-                        {asking ? t('ui.setup.ai.assistant_asking') : t('ui.setup.ai.assistant_ask')}
-                      </button>
-                      <div className="setup__assistant-answer" aria-live="polite" aria-atomic="true" data-setup-assistant="answer">
-                        <h4>{t('ui.setup.ai.assistant_answer_label')}</h4>
-                        {answer
-                          ? <p className="setup__assistant-text" data-setup-assistant="text">{answer}</p>
-                          : <p className="setup__lead">{t('ui.setup.ai.assistant_empty')}</p>}
-                        {answer
-                          ? <p className="field__hint">
-                              {answerTools.length
-                                ? t('ui.setup.ai.assistant_tools', { tools: answerTools.join(', ') })
-                                : t('ui.setup.ai.assistant_tools_none')}
-                            </p>
-                          : null}
-                        {answerLatency !== null
-                          ? <p className="field__hint">{t('ui.setup.ai.receipt_latency_value', { ms: answerLatency })}</p>
-                          : null}
-                      </div>
-                    </form>
                   </section>
                 ) : (
                   <div
@@ -1037,21 +1067,13 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                     data-setup-ai={keyMissing ? 'blocked' : 'form'}
                   >
                     {keyMissing ? (
-                      <div className="form-note setup__operator" data-setup-ai-key="missing">
-                        <div>
-                          <h3>{t('ui.setup.ai.key_missing_title')}</h3>
-                          <p>{t('ui.setup.ai.key_missing_body')}</p>
-                        </div>
-                      </div>
+                      <p className="form-note setup__operator" data-setup-ai-key="missing">{t('ui.setup.ai.key_missing_body')}</p>
                     ) : null}
                     <form className="login-form" noValidate onSubmit={verifyProvider} aria-busy={verifying}>
                       <div className="setup__messages" aria-live="assertive" aria-atomic="true">
                         {aiError ? (
                           <div className="form-alert" id="setup-ai-error" role="alert" tabIndex={-1} ref={aiErrorRef}>
-                            <div>
-                              <p><strong>{t('ui.setup.ai.error_title')}</strong></p>
-                              <p>{aiMessage(aiError, t)}</p>
-                            </div>
+                            {aiMessage(aiError, t)}
                           </div>
                         ) : null}
                       </div>
@@ -1065,33 +1087,19 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                             inputMode="url"
                             autoComplete="url"
                             spellCheck={false}
-                            placeholder="https://api.example.com/v1"
                             value={baseUrl}
                             disabled={keyMissing || aiBusy}
                             aria-invalid={fieldInvalid ? true : undefined}
                             aria-describedby={fieldDescribedBy}
-                            onChange={(event) => setBaseUrl(event.target.value)}
+                            onChange={(event) => {
+                              setBaseUrl(event.target.value);
+                              setModels([]);
+                              setModel('');
+                              setDiscoverError(null);
+                            }}
                           />
                         </div>
-                        <p className="field__hint" id="setup-ai-base-hint">{t('ui.setup.ai.base_url_hint')}</p>
-                      </div>
-                      <div className={`field${modelInvalid ? ' field--invalid' : ''}`}>
-                        <label htmlFor="setup-ai-model">{t('ui.setup.ai.model')}</label>
-                        <div className="input-shell">
-                          <input
-                            id="setup-ai-model"
-                            type="text"
-                            name="model"
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={model}
-                            disabled={keyMissing || aiBusy}
-                            aria-invalid={modelInvalid ? true : undefined}
-                            aria-describedby={modelInvalid ? 'setup-ai-model-hint setup-ai-error' : 'setup-ai-model-hint'}
-                            onChange={(event) => setModel(event.target.value)}
-                          />
-                        </div>
-                        <p className="field__hint" id="setup-ai-model-hint">{t('ui.setup.ai.model_hint')}</p>
+                        {baseHint ? <p className="field__hint" id="setup-ai-base-hint">{baseHint}</p> : null}
                       </div>
                       <div className={`field${keyInvalid ? ' field--invalid' : ''}`}>
                         <label htmlFor="setup-ai-api-key">{t('ui.setup.ai.api_key')}</label>
@@ -1106,12 +1114,51 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                             disabled={keyMissing || aiBusy}
                             aria-invalid={keyInvalid ? true : undefined}
                             aria-describedby={keyDescribedBy}
-                            onChange={(event) => setApiKey(event.target.value)}
+                            onChange={(event) => {
+                              setApiKey(event.target.value);
+                              setModels([]);
+                              setModel('');
+                              setDiscoverError(null);
+                            }}
                           />
                         </div>
-                        <p className="field__hint" id="setup-ai-key-hint">{t('ui.setup.ai.api_key_hint')}</p>
+                        {keyHint ? <p className="field__hint" id="setup-ai-key-hint">{keyHint}</p> : null}
+                      </div>
+                      <div className={`field${modelInvalid ? ' field--invalid' : ''}`}>
+                        <label htmlFor="setup-ai-model">{t('ui.setup.ai.model')}</label>
+                        <div className="input-shell">
+                          <select
+                            id="setup-ai-model"
+                            name="model"
+                            value={model}
+                            disabled={keyMissing || aiBusy || models.length === 0}
+                            aria-invalid={modelInvalid ? true : undefined}
+                            aria-describedby={[modelHint ? 'setup-ai-model-hint' : null, modelInvalid ? 'setup-ai-error' : null].filter(Boolean).join(' ') || undefined}
+                            onChange={(event) => setModel(event.target.value)}
+                          >
+                            <option value="">{discovering ? t('ui.setup.ai.discovering') : t('ui.setup.ai.model_choose')}</option>
+                            {models.map((entry) => (
+                              <option key={entry} value={entry}>{modelLabel(entry)}</option>
+                            ))}
+                          </select>
+                        </div>
+                        {modelHint ? <p className="field__hint" id="setup-ai-model-hint">{modelHint}</p> : null}
                       </div>
                       <div className="setup__messages" aria-live="polite" aria-atomic="true">
+                        {discoverError ? (
+                          <div className="form-alert" role="alert">
+                            <span>{aiMessage(discoverError, t)}</span>
+                            <button
+                              className="btn btn--secondary"
+                              type="button"
+                              id="setup-ai-discover"
+                              disabled={keyMissing || aiBusy}
+                              onClick={() => { void findModels(); }}
+                            >
+                              {t('ui.setup.ai.discover_again')}
+                            </button>
+                          </div>
+                        ) : null}
                         {verifying ? <p className="form-note" role="status">{t('ui.setup.ai.progress')}</p> : null}
                         {deferring ? <p className="form-note" role="status">{t('ui.setup.ai.deferring')}</p> : null}
                       </div>
@@ -1120,7 +1167,7 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                           className="btn btn--primary"
                           type="submit"
                           id="setup-ai-verify"
-                          disabled={keyMissing || aiBusy}
+                          disabled={keyMissing || aiBusy || !model.trim()}
                         >
                           {verifying ? t('ui.setup.ai.verifying') : t('ui.setup.ai.verify')}
                         </button>
@@ -1142,35 +1189,22 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
 
             {panel === 'storage' ? (
               <section className="setup__ai" aria-labelledby="setup-storage-title" data-setup-panel="storage">
-                <h2 id="setup-storage-title" tabIndex={-1} ref={panelHeading}>{t('ui.setup.storage.title')}</h2>
-                <p className="setup__lead">{t('ui.setup.storage.lead')}</p>
+                <h2 id="setup-storage-title" tabIndex={-1} ref={panelHeading}>
+                  {external || storageSummary ? t('ui.setup.storage.ready_title') : t('ui.setup.storage.title')}
+                </h2>
 
-                {deferred ? (
-                  <div className="form-note setup__pending" data-setup-ai="deferred">
-                    <div>
-                      <h3>{t('ui.setup.ai.pending_title')}</h3>
-                      <p>{t('ui.setup.ai.pending_body')}</p>
-                    </div>
-                    <span className="setup-step__badge">{t('ui.setup.steps.pending')}</span>
+                {storageError ? (
+                  <div className="form-alert" id="setup-storage-error" role="alert" tabIndex={-1} ref={storageErrorRef}>
+                    {storageMessage(storageError, t)}
                   </div>
                 ) : null}
 
-                {external ? (
-                  <div className="setup__operator" data-setup-storage="external">
-                    <h3>{t('ui.setup.storage.external_title')}</h3>
-                    <p>{t('ui.setup.storage.external_body')}</p>
+                {external || storageSummary ? (
+                  <div data-setup-storage="ready">
                     <dl className="setup__receipt">
                       <div>
                         <dt>{t('ui.setup.storage.probe_engine')}</dt>
-                        <dd data-setup-storage="engine">{external.engine}</dd>
-                      </div>
-                      <div>
-                        <dt>{t('ui.setup.storage.probe_version')}</dt>
-                        <dd data-setup-storage="version">{external.version ?? '—'}</dd>
-                      </div>
-                      <div>
-                        <dt>{t('ui.setup.storage.probe_identity')}</dt>
-                        <dd data-setup-storage="identity">{external.identity ?? '—'}</dd>
+                        <dd data-setup-storage="engine">{engineName(external?.engine ?? storageSummary?.engine ?? null, t)}</dd>
                       </div>
                     </dl>
                     <div className="setup__ai-actions">
@@ -1184,39 +1218,27 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                       </button>
                     </div>
                   </div>
+                ) : storageStatus?.configured ? (
+                  <div data-setup-storage="included">
+                    <p className="setup__state" data-setup-storage="included-engine">
+                      {engineIncluded(storageStatus.engine, t)}
+                    </p>
+                    <div className="setup__ai-actions">
+                      <button
+                        className="btn btn--primary"
+                        type="button"
+                        id="setup-storage-prepare"
+                        disabled={checking || applying}
+                        onClick={() => { void prepareIncludedDatabase(); }}
+                      >
+                        {checking || applying ? t('ui.setup.storage.applying') : t('ui.setup.storage.prepare')}
+                      </button>
+                    </div>
+                  </div>
+                ) : !storageStatusChecked ? (
+                  <p className="form-note" role="status">{t('ui.setup.storage.status_loading')}</p>
                 ) : (
-                  <form className="login-form" noValidate onSubmit={(event) => { event.preventDefault(); void checkDatabase(); }} aria-busy={checking || applying}>
-                    <fieldset className="setup__engine" data-setup-engine-options>
-                      <legend>{t('ui.setup.storage.engine_label')}</legend>
-                      <label className="setup__engine-option" htmlFor="setup-storage-engine-postgres">
-                        <input
-                          id="setup-storage-engine-postgres"
-                          type="radio"
-                          name="storage-engine"
-                          value="postgresql"
-                          checked={engine === 'postgresql'}
-                          disabled={checking || applying}
-                          onChange={() => { setEngine('postgresql'); setProbe(null); setCheckedUrl(null); }}
-                        />
-                        <span>{t('ui.setup.storage.engine_postgres')}</span>
-                        <span className="setup-step__badge">{t('ui.setup.storage.recommended')}</span>
-                      </label>
-                      <p className="field__hint">{t('ui.setup.storage.engine_postgres_hint')}</p>
-                      <label className="setup__engine-option" htmlFor="setup-storage-engine-sqlite">
-                        <input
-                          id="setup-storage-engine-sqlite"
-                          type="radio"
-                          name="storage-engine"
-                          value="sqlite"
-                          checked={engine === 'sqlite'}
-                          disabled={checking || applying}
-                          onChange={() => { setEngine('sqlite'); setProbe(null); setCheckedUrl(null); }}
-                        />
-                        <span>{t('ui.setup.storage.engine_sqlite')}</span>
-                      </label>
-                      <p className="field__hint">{t('ui.setup.storage.engine_sqlite_hint')}</p>
-                    </fieldset>
-
+                  <form className="login-form" noValidate onSubmit={(event) => { event.preventDefault(); void prepareIncludedDatabase(databaseUrl); }} aria-busy={checking || applying}>
                     <div className={`field${storageError === 'invalid_request' || storageRequired ? ' field--invalid' : ''}`}>
                       <label htmlFor="setup-storage-url">{t('ui.setup.storage.url')}</label>
                       <div className="input-shell">
@@ -1226,132 +1248,49 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                           name="database_url"
                           autoComplete="off"
                           spellCheck={false}
-                          placeholder={engine === 'sqlite'
-                            ? 'sqlite:////var/lib/itsm/itsm.db'
-                            : 'postgresql+psycopg://user:password@host:5432/itsm'}
+                          placeholder="postgresql+psycopg://user:password@host:5432/itsm"
                           value={databaseUrl}
                           disabled={checking || applying}
                           aria-invalid={storageError === 'invalid_request' || storageRequired ? true : undefined}
                           aria-describedby={storageError ? 'setup-storage-url-hint setup-storage-error' : 'setup-storage-url-hint'}
                           onChange={(event) => {
                             setDatabaseUrl(event.target.value);
-                            setProbe(null);
-                            setCheckedUrl(null);
                             setStorageError(null);
                             setStorageRequired(false);
                           }}
                         />
                       </div>
-                      <p className="field__hint" id="setup-storage-url-hint">
-                        {engine === 'sqlite' ? t('ui.setup.storage.url_hint_sqlite') : t('ui.setup.storage.url_hint')}
-                      </p>
+                      <p className="field__hint" id="setup-storage-url-hint">{t('ui.setup.storage.url_hint')}</p>
                     </div>
 
-                    <div className="setup__messages" aria-live="assertive" aria-atomic="true">
+                    <div className="setup__messages" aria-live="polite" aria-atomic="true">
                       {storageRequired ? (
-                        <p className="form-alert" role="alert">{t('ui.setup.storage.required')}</p>
+                        <p className="form-note" role="status">{t('ui.setup.storage.required')}</p>
                       ) : null}
-                      {storageError ? (
-                        <div className="form-alert" id="setup-storage-error" role="alert" tabIndex={-1} ref={storageErrorRef}>
-                          <div>
-                            <p><strong>{t('ui.setup.storage.error_title')}</strong></p>
-                            <p>{storageMessage(storageError, t)}</p>
-                          </div>
-                        </div>
-                      ) : null}
-                      {checking ? <p className="form-note" role="status">{t('ui.setup.storage.checking')}</p> : null}
-                      {applying ? <p className="form-note" role="status">{t('ui.setup.storage.applying')}</p> : null}
                     </div>
 
-                    <div className="setup__ai-actions">
-                      <button
-                        className="btn btn--secondary"
-                        type="submit"
-                        id="setup-storage-check"
-                        disabled={checking || applying || !databaseUrl.trim()}
-                      >
-                        {checking ? t('ui.setup.storage.checking') : t('ui.setup.storage.check')}
-                      </button>
-                      <button
-                        className="btn btn--primary"
-                        type="button"
-                        id="setup-storage-apply"
-                        disabled={!canApply}
-                        onClick={() => { void applyDatabase(); }}
-                      >
-                        {applying ? t('ui.setup.storage.applying') : t('ui.setup.storage.apply')}
-                      </button>
-                    </div>
-
-                    {probe ? (
-                      <section
-                        aria-labelledby="setup-storage-probe-title"
-                        data-setup-storage-probe
-                        data-setup-probe-class={probe.classification}
-                      >
-                        <h3 id="setup-storage-probe-title">{t('ui.setup.storage.probe_title')}</h3>
-                        <dl className="setup__receipt">
-                          <div>
-                            <dt>{t('ui.setup.storage.probe_classification')}</dt>
-                            <dd data-setup-probe="classification">{classificationText}</dd>
-                          </div>
-                          <div>
-                            <dt>{t('ui.setup.storage.probe_engine')}</dt>
-                            <dd data-setup-probe="engine">{probe.engine ?? '—'}</dd>
-                          </div>
-                          <div>
-                            <dt>{t('ui.setup.storage.probe_version')}</dt>
-                            <dd data-setup-probe="version">{probe.version ?? '—'}</dd>
-                          </div>
-                          <div>
-                            <dt>{t('ui.setup.storage.probe_identity')}</dt>
-                            <dd data-setup-probe="identity">{probe.identity ?? '—'}</dd>
-                          </div>
-                        </dl>
-                        {probe.classification === 'foreign' || !probe.adoptable ? (
-                          <div className="form-note setup__operator" data-setup-probe="blocked">
-                            <div>
-                              <h3>{t('ui.setup.storage.foreign_title')}</h3>
-                              <p>{t('ui.setup.storage.foreign_body')}</p>
-                            </div>
-                          </div>
-                        ) : null}
-                        {probe.classification === 'unreachable' ? (
-                          <div className="form-note setup__operator" data-setup-probe="unreachable">
-                            <div>
-                              <h3>{t('ui.setup.storage.unreachable_title')}</h3>
-                              <p>{t('ui.setup.storage.unreachable_body')}</p>
-                            </div>
-                          </div>
-                        ) : null}
-                      </section>
-                    ) : null}
-
-                    {storageSummary && !external ? (
-                      <div className="form-note" data-setup-storage="ready">
-                        <div>
-                          <h3>{t('ui.setup.storage.ready_title')}</h3>
-                          <p>{t('ui.setup.storage.ready_body')}</p>
-                        </div>
-                      </div>
-                    ) : null}
+                    <button
+                      className="btn btn--primary"
+                      type="submit"
+                      id="setup-storage-apply"
+                      disabled={checking || applying}
+                    >
+                      {checking || applying ? t('ui.setup.storage.applying') : t('ui.setup.storage.prepare')}
+                    </button>
                   </form>
                 )}
               </section>
             ) : null}
 
+
             {panel === 'owner' ? (
               <section className="setup__ai" aria-labelledby="setup-owner-title" data-setup-panel="owner">
                 <h2 id="setup-owner-title" tabIndex={-1} ref={panelHeading}>{t('ui.setup.owner.title')}</h2>
-                <p className="setup__lead">{t('ui.setup.owner.lead')}</p>
                 <form className="login-form" noValidate onSubmit={createOwnerAccount} aria-busy={creatingOwner}>
                   <div className="setup__messages" aria-live="assertive" aria-atomic="true">
                     {ownerError ? (
                       <div className="form-alert" id="setup-owner-error" role="alert" tabIndex={-1} ref={ownerErrorRef}>
-                        <div>
-                          <p><strong>{t('ui.setup.owner.error_title')}</strong></p>
-                          <p>{ownerMessage(ownerError, t)}</p>
-                        </div>
+                        {ownerMessage(ownerError, t)}
                       </div>
                     ) : null}
                   </div>
@@ -1386,31 +1325,9 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                         value={ownerForm.displayName}
                         disabled={creatingOwner}
                         aria-invalid={ownerError === 'required' ? true : undefined}
-                        aria-describedby="setup-owner-display-hint"
                         onChange={(event) => setOwnerForm({ ...ownerForm, displayName: event.target.value })}
                       />
                     </div>
-                    <p className="field__hint" id="setup-owner-display-hint">{t('ui.setup.owner.display_name_hint')}</p>
-                  </div>
-                  <div className={`field${ownerError === 'invalid_request' ? ' field--invalid' : ''}`}>
-                    <label htmlFor="setup-owner-email">{t('ui.setup.owner.email')}</label>
-                    <div className="input-shell">
-                      <input
-                        id="setup-owner-email"
-                        type="email"
-                        name="email"
-                        autoComplete="email"
-                        inputMode="email"
-                        spellCheck={false}
-                        maxLength={254}
-                        value={ownerForm.email}
-                        disabled={creatingOwner}
-                        aria-invalid={ownerError === 'invalid_request' ? true : undefined}
-                        aria-describedby="setup-owner-email-hint"
-                        onChange={(event) => setOwnerForm({ ...ownerForm, email: event.target.value })}
-                      />
-                    </div>
-                    <p className="field__hint" id="setup-owner-email-hint">{t('ui.setup.owner.email_hint')}</p>
                   </div>
                   <div className={`field${ownerError === 'too_short' || ownerError === 'too_long' ? ' field--invalid' : ''}`}>
                     <label htmlFor="setup-owner-password">{t('ui.setup.owner.password')}</label>
@@ -1440,11 +1357,27 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                         value={ownerForm.confirm}
                         disabled={creatingOwner}
                         aria-invalid={ownerError === 'mismatch' ? true : undefined}
-                        aria-describedby="setup-owner-confirm-hint"
                         onChange={(event) => setOwnerForm({ ...ownerForm, confirm: event.target.value })}
                       />
                     </div>
-                    <p className="field__hint" id="setup-owner-confirm-hint">{t('ui.setup.owner.password_hint')}</p>
+                  </div>
+                  <div className={`field${ownerError === 'invalid_request' ? ' field--invalid' : ''}`}>
+                    <label htmlFor="setup-owner-email">{t('ui.setup.owner.email')}</label>
+                    <div className="input-shell">
+                      <input
+                        id="setup-owner-email"
+                        type="email"
+                        name="email"
+                        autoComplete="email"
+                        inputMode="email"
+                        spellCheck={false}
+                        maxLength={254}
+                        value={ownerForm.email}
+                        disabled={creatingOwner}
+                        aria-invalid={ownerError === 'invalid_request' ? true : undefined}
+                        onChange={(event) => setOwnerForm({ ...ownerForm, email: event.target.value })}
+                      />
+                    </div>
                   </div>
                   <div className="setup__messages" aria-live="polite" aria-atomic="true">
                     {creatingOwner ? <p className="form-note" role="status">{t('ui.setup.owner.progress')}</p> : null}
@@ -1477,11 +1410,6 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                           <dd data-setup-owner-field="display-name">{ownerReceipt.displayName}</dd>
                         </div>
                       </dl>
-                      {ownerAi ? (
-                        <p className="field__hint">
-                          {ownerAi === 'transferred' ? t('ui.setup.owner.ai_transferred') : t('ui.setup.owner.ai_pending')}
-                        </p>
-                      ) : null}
                     </div>
                   </section>
                 ) : null}
@@ -1493,30 +1421,20 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                   loading={configurationLoading}
                   error={configurationError}
                   busy={configBusy}
-                  previews={previews}
                   receipts={receipts}
                   blocked={verifyBlocked}
                   riskItem={riskItem}
                   aiDeferred={aiDeferred}
-                  appUsable={state === 'complete'}
+                  verifiedModel={receipt?.status === 'configured' ? receipt.model : null}
+                  ownerName={ownerReceipt?.displayName ?? null}
                   verifying={verifyingInstallation}
                   verifyError={verifyError}
-                  assistant={{ answer, tools: answerTools, latency: answerLatency, asking, error: assistantError }}
-                  onPreview={(section, values) => { void previewConfiguration(section, values); }}
                   onApply={(section, values) => { void applyConfiguration(section, values); }}
                   onDeclare={(section, values) => { void declareConfiguration(section, values); }}
-                  onDiscard={(section) => {
-                    setPreviews((current) => {
-                      const next = { ...current };
-                      delete next[section];
-                      return next;
-                    });
-                  }}
                   onPostpone={(section) => { void postponeConfiguration(section); }}
                   onAcceptRisk={(section, item, reason) => { void acceptRiskConfiguration(section, item, reason); }}
                   onVerify={() => { void verifyInstallation(); }}
                   onReload={() => { void loadConfiguration(); }}
-                  onAsk={(value) => { void askQuestion(value); }}
                 />
               </>
             ) : null}
@@ -1546,6 +1464,7 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
                 completeError={completeError}
                 onDownload={downloadReport}
                 onRetry={() => { void loadReport(); }}
+                onBack={() => setPanel('configure')}
                 onConfirm={() => { void completeInstallation(); }}
               />
             ) : null}
@@ -1557,10 +1476,12 @@ export function SetupApp({ initialSession = null, client = setupClient }: SetupA
 
   return (
     <main className="login setup" aria-labelledby="setup-title" data-setup-wizard="claim">
+      <SetupChrome t={t} onChange={(tag) => { void changeLocale(tag); }} />
       <div className="login__panel">
         <div className="login__form-wrap">
           <h1 id="setup-title">{t('ui.setup.title')}</h1>
-          <p className="setup__lead">{t('ui.setup.lead')}</p>
+          <SetupProgress t={t} index={0} statuses={CLAIM_STATUSES} />
+          {lead ? <p className="setup__lead">{lead}</p> : null}
           <form className="login-form" noValidate onSubmit={submit} aria-busy={submitting}>
             <div className="setup__messages" aria-live="polite" aria-atomic="true">
               {claimAlert ? (

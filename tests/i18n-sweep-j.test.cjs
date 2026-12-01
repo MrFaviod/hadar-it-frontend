@@ -100,17 +100,17 @@ test('every catalog key referenced by the sweep unit is translated and described
 });
 
 test('converted configuration, extension and appearance copy keeps the Spanish source', () => {
-  assert.equal(es['ui.organization.config.sites_lead'], 'Organiza el inventario por sede y detalla las ubicaciones internas.');
-  assert.equal(es['ui.organization.config.sites_delete_note'], 'Una sede o ubicación con activos o personas vinculadas no se puede eliminar. Al borrar una sede sin registros también se eliminan sus ubicaciones.');
+  assert.equal(es['ui.organization.config.sites_eyebrow'], 'Estructura física');
+  assert.equal(es['ui.organization.config.sites_permission'], 'Crear o cambiar la estructura requiere permiso de sedes. Consultarla requiere permiso de activos.');
   assert.equal(es['ui.extensions.confirm.eyebrow'], 'Confirmación humana');
-  assert.equal(es['ui.extensions.result.approved'], 'El servidor confirmó la aprobación e instalación del paquete.');
+  assert.equal(es['ui.extensions.result.approved'], 'Extensión aprobada e instalada.');
   assert.equal(es['ui.appearance.runtime.applied'], 'Apariencia aplicada a toda la aplicación.');
-  assert.equal(es['ui.reports.field_base_url'], 'URL base de los reportes');
+  assert.equal(es['ui.reports.field_base_url'], 'Dirección de los reportes');
   assert.equal(es['ui.maintenance.filter.all_states'], 'Todos los estados');
-  assert.equal(es['ui.agents.integration_request_example'], 'python -m itsm.agent_integrations --request <ruta del archivo>');
+  assert.equal(es['ui.agents.integration_request_example'], 'Ejecuta el instalador con el archivo descargado.');
   assert.notEqual(en['ui.extensions.confirm.eyebrow'], es['ui.extensions.confirm.eyebrow']);
-  assert.notEqual(en['ui.organization.config.sites_lead'], es['ui.organization.config.sites_lead']);
-  assert.equal(en['ui.agents.integration_request_example'], 'python -m itsm.agent_integrations --request <file path>');
+  assert.notEqual(en['ui.organization.config.sites_eyebrow'], es['ui.organization.config.sites_eyebrow']);
+  assert.equal(en['ui.agents.integration_request_example'], 'Run the installer with the downloaded file.');
 });
 
 test('the sweep files only keep technical and product-name literals', () => {

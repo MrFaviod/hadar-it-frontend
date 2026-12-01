@@ -1,6 +1,8 @@
 /* Operational console. Structure, not decoration: strong chrome, quiet data surfaces,
    one accent for interaction, semantic colors only for measured states. */
 .login__tagline { margin:0 0 12px; color:var(--muted); font:500 14px/1.5 var(--font-body); }
+.type-tag--plain { text-transform:none; letter-spacing:0; font-family:var(--font-body); font-size:13px; font-weight:500; }
+.map-site-form__readonly { text-wrap:balance; }
 .app-shell { font-size:14px; }
 .app-shell .sidebar { background:#101f2c; }
 .sidebar__head { padding-inline:16px; }
@@ -27,9 +29,8 @@
 .crumb { font-size:12px; }
 .user-trigger__text small { font-size:10px; }
 .demo-chip { font-size:9px; padding:3px 6px; }
-.app-shell .demo-notice { min-height:30px; padding:4px 24px; gap:10px; margin:0; border-radius:0; font-size:11px; }
-.demo-notice .locale-select { min-height:24px; }
-.demo-notice__locale select { min-height:24px; padding-block:0; font-size:11px; }
+.app-shell .demo-notice { min-height:24px; padding:2px 8px; gap:6px; margin:0; border-radius:var(--radius-pill); font-size:11px; }
+.app-shell .demo-notice .demo-countdown { font-family:var(--font-mono); font-size:10px; color:var(--muted); }
 .main { padding:24px 28px 56px; }
 .page-head h1,.noc-header h1,.maint-head h1,.mon-head h1 { font-family:var(--font-body); font-weight:600; font-size:var(--page-title-size); letter-spacing:-.045em; line-height:1.2; }
 .page-head h1 { margin-top:4px; }
@@ -52,7 +53,7 @@
 .workspace-menu > summary::-webkit-details-marker { display:none; }
 .workspace-menu > summary svg { width:17px; height:17px; }
 .workspace-menu[open] > summary { background:var(--slate-100); }
-.workspace-menu > .workspace-shortcuts { position:absolute; right:0; top:calc(100% + 8px); width:min(460px,calc(100vw - 32px)); margin:0; padding:10px; background:var(--paper); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow-md); }
+.workspace-menu > .workspace-shortcuts { position:absolute; left:0; top:calc(100% + 8px); width:min(460px,calc(100vw - 32px)); margin:0; padding:10px; background:var(--paper); border:1px solid var(--border); border-radius:8px; box-shadow:var(--shadow-md); }
 .workspace-menu .workspace-shortcuts__actions { width:100%; gap:0; justify-content:flex-start; }
 .workspace-menu .workspace-popover { top:calc(100% + 4px); width:100%; }
 .workspace-menu :focus-visible { outline:3px solid var(--teal-700); outline-offset:2px; }
@@ -132,6 +133,7 @@
 .ops-window-row b { font-weight:500; text-align:right; }
 .ops-window-row small { font-size:10px; padding-left:2px; color:var(--muted); }
 .ops-chart-caption { color:var(--muted); font-size:11px; line-height:1.5; }
+.ops-gauge-caption { grid-column:1/-1; margin-top:2px; color:var(--muted); font-size:12px; line-height:1.5; }
 .ops-donut { display:grid; grid-template-columns:150px minmax(0,1fr); align-items:center; gap:20px; margin:0; }
 .ops-donut svg { width:150px; max-width:100%; }
 .ops-donut circle { fill:none; stroke-width:13; }
@@ -159,8 +161,52 @@
 .noc-links { padding:18px; box-shadow:none; border-radius:6px; }
 .noc-links header p { display:none; }
 @media(min-width:1500px) { .noc-grid { grid-template-columns:repeat(12,minmax(0,1fr)); } }
-@media(max-width:1240px) { .workspace-menu > summary span { display:none; } .user-trigger__text { display:none; } .noc-header-actions .btn { padding-inline:10px; } }
+@media(max-width:1360px) { .user-trigger__text { display:none; } .crumb { display:none; } }
+@media(max-width:1240px) { .workspace-menu > summary span { display:none; } .noc-header-actions .btn { padding-inline:10px; } }
 @media(max-width:1080px) { .config-layout { grid-template-columns:minmax(0,1fr); } .noc-widget--availability,.noc-widget--alerts { grid-column:span 6; } .ops-window-chart { grid-template-columns:1fr; gap:16px; } .ops-gauge { margin-inline:auto; } }
 @media(max-width:900px) { .workspace-menu > .workspace-shortcuts { position:fixed; top:calc(var(--topbar-h) + 8px); left:12px; right:12px; width:auto; max-width:none; } .main { padding:20px 18px 48px; } .app-shell .topbar { padding-left:16px; } .noc-filters { grid-template-columns:1fr 1fr; } .noc-period { grid-column:1/-1; } .noc-segment { width:max-content; max-width:100%; } }
-@media(max-width:700px) { .topbar .user-trigger { width:44px; min-width:44px; padding:0; justify-content:center; } .topbar .user-trigger > .icon { display:none; } .workspace-menu > .workspace-shortcuts { position:fixed; top:calc(var(--topbar-h) + 8px); left:12px; right:12px; width:auto; max-width:none; } .noc-grid { grid-template-columns:minmax(0,1fr); gap:14px; } .noc-widget,.noc-widget--wide,.noc-widget--availability,.noc-widget--alerts { grid-column:1; } .noc-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .noc-kpi { padding:14px; gap:8px; } .noc-kpi strong { font-size:30px; } .noc-kpi em { font-size:11px; } .noc-header-actions { width:100%; } .noc-header-actions > .btn { flex:1 1 auto; white-space:nowrap; } .ops-window-chart { grid-template-columns:132px minmax(0,1fr); gap:16px; } .ops-gauge { width:126px; height:126px; } .ops-gauge > div { width:106px; height:106px; } .ops-gauge strong { font-size:27px; } .ops-donut { grid-template-columns:130px minmax(0,1fr); gap:14px; } .ops-donut svg { width:130px; } .noc-context a { display:none; } }
+@media(max-width:700px) { .topbar .user-trigger { width:44px; min-width:44px; padding:0; justify-content:center; } .topbar .user-trigger > .od-icon { display:none; } .workspace-menu > .workspace-shortcuts { position:fixed; top:calc(var(--topbar-h) + 8px); left:12px; right:12px; width:auto; max-width:none; } .noc-grid { grid-template-columns:minmax(0,1fr); gap:14px; } .noc-widget,.noc-widget--wide,.noc-widget--availability,.noc-widget--alerts { grid-column:1; } .noc-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .noc-kpi { padding:14px; gap:8px; } .noc-kpi strong { font-size:30px; } .noc-kpi em { font-size:11px; } .noc-header-actions { width:100%; } .noc-header-actions > .btn { flex:1 1 auto; white-space:nowrap; } .ops-window-chart { grid-template-columns:132px minmax(0,1fr); gap:16px; } .ops-gauge { width:126px; height:126px; } .ops-gauge > div { width:106px; height:106px; } .ops-gauge strong { font-size:27px; } .ops-donut { grid-template-columns:130px minmax(0,1fr); gap:14px; } .ops-donut svg { width:130px; } .noc-context a { display:none; } }
 @media(max-width:480px) { .main { padding-inline:14px; } .app-shell .topbar { padding-left:12px; } .topbar__right { gap:0; } .topbar .demo-chip { display:none; } .noc-header h1 { font-size:27px; } .noc-filters { padding:12px; gap:10px; } .noc-filters label { font-size:11px; } .noc-widget-body { padding:14px; } .noc-widget-head { padding:12px 14px; } .ops-window-chart { grid-template-columns:110px minmax(0,1fr); gap:12px; } .ops-gauge { width:108px; height:108px; } .ops-gauge > div { width:90px; height:90px; } .ops-window-row { grid-template-columns:27px minmax(0,1fr) 46px; gap:6px; font-size:11px; } .ops-window-bars { gap:12px; } .ops-gauge strong { font-size:24px; } .noc-kpi strong small { font-size:12px; } .noc-work { grid-template-columns:1fr auto; } .noc-work time { grid-column:1/-1; text-align:left; } }
+
+/* ---------------------------------------------------------------- r5 fixes */
+/* Una tarjeta de incidente cortaba el nombre del activo a una línea; dos líneas
+   caben sin romper la rejilla y evitan "DEMO-006 · Cámar…". */
+.maint-incident__meta dd { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+@media(max-width:640px) {
+  /* El botón principal ocupa el ancho; los secundarios conservan su tamaño para
+     no parecer texto suelto debajo. Un fantasma sin borde se leía como texto:
+     en móvil recupera borde y fondo de control. */
+  .maint-head__actions .btn { flex: 0 0 auto; }
+  .maint-head__actions .btn:not(.btn--ghost) { flex: 1 1 auto; justify-content: center; }
+  .maint-head__actions .btn--ghost { border: 1px solid var(--border-strong); background: var(--paper); min-height: 44px; }
+}
+/* MapLibre tarda en arrancar: la stage muestra una retícula tenue y el aviso,
+   en vez de un panel liso que parece roto. */
+.map-loading.map-empty { left: 0; top: 0; transform: none; width: 100%; height: 100%; justify-content: center; border: 0; border-radius: 0; background: transparent; box-shadow: none; padding: 0; }
+.map-loading__grid { position: absolute; inset: 0; background-image: radial-gradient(circle at 1px 1px, var(--slate-300) 1px, transparent 0); background-size: 26px 26px; opacity: .5; }
+.map-loading__text { position: relative; display: inline-flex; align-items: center; gap: 10px; padding: 10px 16px; background: var(--paper); border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: .82rem; box-shadow: var(--shadow-sm); }
+@media(prefers-reduced-motion:no-preference) { .map-loading__grid { animation: map-loading-fade 1.6s ease-in-out infinite; } }
+@keyframes map-loading-fade { 50% { opacity: .28; } }
+/* La tira de filtros compartida partía "Todas las categorías" a 2×2; con letra
+   algo menor cabe entera sin cambiar el patrón. */
+/* En el explorador y el grafo la tira de filtros compartida se apila a 390 en
+   cuatro filas y empuja el lienzo fuera del alto visible. Dos columnas la
+   dejan en dos filas sin quitar ningún filtro. */
+@media(max-width:720px) {
+  .universal-filter-strip--infra { padding: 8px; }
+  .universal-filter-strip--infra .universal-filter-strip__controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .universal-filter-strip--infra .universal-filter-strip__controls > select { width: 100%; min-width: 0; font-size: .78rem; padding-inline: 6px; }
+}
+@media(max-width:520px) {
+  .universal-filter-strip__controls > select { font-size: .85rem; padding-inline: 8px; flex: 1 1 100%; }
+}
+/* La descripción de una sede iba dentro de la línea de conteo y se partía en
+   tres renglones a 390; ahora es una línea propia, recortada a dos. */
+.site-row__desc { margin: 2px 0 0; max-width: 70ch; color: var(--muted); font-size: .78rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+/* Las acciones de sede muestran su nombre; en pantallas medianas vuelven a icono. */
+.config-icon-action__label { margin-left: 6px; font-size: .78rem; }
+@media(max-width:900px) { .config-icon-action__label { display: none; } }
+.location-row__note { color: var(--muted); font-size: .78rem; }
+/* Con el asistente incluido desaparecen los selectores; esta línea explica el
+   modelo fijo sin dejar un hueco vacío en la rejilla. */
+.agent-engine__builtin { margin: 4px 0 0; color: var(--muted); font-size: .82rem; }

@@ -84,9 +84,11 @@
         layersOpen: false,
         screenClusters: [],
         screenLabels: [],
+        stageSize: { w: 640, h: 560 },
         mapZoom: 0,
         mapReady: false,
         mapError: '',
+        mapTimer: null,
         reduced: false,
         announce: '',
         drag: null,
@@ -104,7 +106,8 @@
         floorPlanError: '',
         floorPlanVisible: true,
         floorViewport: null,
-        selectedDetail: null
+        selectedDetail: null,
+        pendingFit: false
       };
     },
     computed: Object.assign({}, FloorLogic.computed, {
@@ -157,15 +160,21 @@
         return Engine.counts(this.source, this.filters);
       },
       // Every count carries its own plural form so a single asset reads
-      // "1 activo" and not "1 activos" in the page summary.
-      metaSegments() {
+      // "1 activo" and not "1 activos" in the page summary. The template joins
+      // the parts so each one wraps as a whole; joining them here split
+      // "2 sin sede" across two lines at 390.
+      metaParts() {
         const counts = this.counts;
-        return [
+        const parts = [
           counts.assets + ' ' + tr('ui.map.meta.assets', counts.assets),
           counts.sites + ' ' + tr('ui.map.meta.sites', counts.sites),
           counts.floors + ' ' + tr('ui.map.meta.floors', counts.floors),
           counts.plans + ' ' + tr('ui.map.meta.plans', counts.plans)
-        ].join(' · ');
+        ];
+        // Assets with no site never appear in the tree; saying how many are
+        // left out keeps the header and the tree adding up.
+        if (counts.unplaced) parts.push(tr('ui.map.meta.unplaced', counts.unplaced));
+        return parts;
       },
       tree() {
         return Engine.tree(this.source, this.filters);
@@ -173,8 +182,53 @@
       sitePoints() {
         return Engine.sitePoints(this.source, this.filters);
       },
+      // Before MapLibre paints, software WebGL can take seconds. The stage still
+      // has to say where the sites are, so the same coordinates are projected
+      // into the stage rectangle and the real map replaces them when ready.
+      previewClusters() {
+        if (this.mapReady || !this.sitePoints.length) return [];
+        const points = this.sitePoints;
+        const lngs = points.map((point) => point.lng);
+        const lats = points.map((point) => point.lat);
+        const minLng = Math.min.apply(null, lngs);
+        const maxLng = Math.max.apply(null, lngs);
+        const minLat = Math.min.apply(null, lats);
+        const maxLat = Math.max.apply(null, lats);
+        const width = this.stageSize.w || 640;
+        const height = this.stageSize.h || 560;
+        const pad = Math.min(88, width / 4);
+        const spanLng = Math.max(maxLng - minLng, 0.002);
+        const spanLat = Math.max(maxLat - minLat, 0.002);
+        const scale = Math.min((width - pad * 2) / spanLng, (height - pad * 2) / spanLat);
+        const midLng = (minLng + maxLng) / 2;
+        const midLat = (minLat + maxLat) / 2;
+        const projected = points.map((point) => ({
+          id: point.id,
+          x: width / 2 + (point.lng - midLng) * scale,
+          y: height / 2 - (point.lat - midLat) * scale,
+          point: point
+        }));
+        return Engine.clusterPoints(projected, this.prefs.clusters ? 74 : 1).map((cluster) => {
+          const sites = cluster.points.map((item) => item.point);
+          return {
+            id: cluster.id,
+            x: cluster.x,
+            y: cluster.y,
+            count: sites.reduce((sum, point) => sum + point.count, 0),
+            title: sites.length === 1 ? sites[0].site.label : tr('ui.map.cluster.sites', { count: sites.length })
+          };
+        });
+      },
       serverMapMode() {
         return !!(this.app && this.app.serverMapMode);
+      },
+      mapSourceLoading() {
+        const org = this.app && this.app.organization;
+        return Boolean(this.serverMapMode && org && org.map && org.map.loading);
+      },
+      mapSourceFailed() {
+        const org = this.app && this.app.organization;
+        return Boolean(this.serverMapMode && org && org.map && org.map.error);
       },
       plan() {
         if (!this.serverMapMode) return this.floorView ? this.floorView.plan : null;
@@ -245,7 +299,8 @@
         return this.selectedId ? base + '/activo/' + encodeURIComponent(this.selectedId) : base;
       },
       mapZoomLabel() {
-        return Math.round(this.mapZoom * 100) + '%';
+        // A zoom level is a multiplier, not a percentage: 6,2 reads "6,2×".
+        return (Math.round(this.mapZoom * 10) / 10).toFixed(1).replace('.', ',') + '×';
       },
       legend() {
         const families = [];
@@ -260,6 +315,11 @@
       }
     }),
     watch: {
+      // Assets arrive after the map style: the first open fits the sites as soon
+      // as they exist, then leaves the camera to the person.
+      sitePoints: {
+        handler() { if (this.pendingFit) this.fitSites(); }
+      },
       filters: {
         deep: true,
         handler(value) {
@@ -354,8 +414,10 @@
         const floor = Engine.floorById(this.source, this.activeFloorId);
         if (floor) this.activeSiteId = floor.site;
       }
+      // The tree opens with the first site that has buildings, so its floors
+      // are one glance away instead of hidden behind a collapsed row.
       if (!this.openSiteId) {
-        const first = this.tree[0];
+        const first = this.tree.find((item) => item.buildings && item.buildings.length);
         this.openSiteId = this.activeSiteId || (first ? first.id : '');
       }
       if (!this.openBuildingId) {
@@ -384,6 +446,7 @@
       window.removeEventListener('pointermove', this.onMarkerMove);
       window.removeEventListener('pointerup', this.onMarkerUp);
       if (this.resizeObserver) this.resizeObserver.disconnect();
+      clearTimeout(this.mapTimer);
       if (this.syncFrame) window.cancelAnimationFrame(this.syncFrame);
       if (this.expandFrame) window.cancelAnimationFrame(this.expandFrame);
       this.lockPageScroll(false);
@@ -441,6 +504,19 @@
           loadMapLibre().then(() => this.initMap(), () => { this.mapError = tr('ui.map.error.engine'); });
           return;
         }
+        if (typeof window.maplibregl.supported === 'function' && !window.maplibregl.supported()) {
+          this.mapError = tr('ui.map.error.webgl');
+          return;
+        }
+        // Recent MapLibre builds no longer expose supported(); probing for a
+        // WebGL context here is what keeps a browser without it from sitting on
+        // "Cargando el mapa…" for ten seconds before saying anything.
+        const probe = document.createElement('canvas');
+        const context = probe.getContext('webgl2') || probe.getContext('webgl');
+        if (!context) {
+          this.mapError = tr('ui.map.error.webgl');
+          return;
+        }
         try {
           this.map = new window.maplibregl.Map({
             container: this.$refs.mapCanvas,
@@ -458,16 +534,37 @@
           this.mapError = tr('ui.map.error.init');
           return;
         }
+        // A canvas that never reaches `load` used to stay silently empty with a
+        // 0 % zoom label. The map is only one way to reach a site, so the timeout
+        // says so and offers a retry instead of pretending the layer loaded.
+        clearTimeout(this.mapTimer);
+        this.mapTimer = setTimeout(() => {
+          if (!this.mapReady && !this.mapError) this.mapError = tr('ui.map.error.timeout');
+        }, 6000);
         this.map.on('load', () => {
+          clearTimeout(this.mapTimer);
           this.mapReady = true;
+          this.mapError = '';
           this.mapZoom = this.map.getZoom();
           this.syncScreen();
+          // A camera the person never moved is still the country-wide default,
+          // and there every site fell inside one cluster. Fit the sites on the
+          // first open; a camera the person moved is kept as it is.
+          const defaults = Data.prefs || {};
+          const camera = this.maps.prefs;
+          const untouched = defaults.center && Math.abs(camera.zoom - defaults.zoom) < 0.01
+            && Math.abs(camera.center.lat - defaults.center.lat) < 0.001
+            && Math.abs(camera.center.lng - defaults.center.lng) < 0.001;
+          // A camera saved on a wide screen can leave every site outside a
+          // phone-sized stage. Fit whenever no site is in view, not only when
+          // the camera is still the factory default.
+          const view = this.map.getBounds();
+          const inView = this.sitePoints.some((point) => view.contains([point.lng, point.lat]));
+          if (!this.activeSiteId && (!inView || untouched)) { this.pendingFit = true; this.fitSites(); }
           this.focusActiveSite(false);
         });
         this.map.on('error', (event) => {
-          if (event && event.error && !this.mapReady) {
-            this.mapError = tr('ui.map.error.base');
-          }
+          if (!this.mapReady && !this.mapError) this.mapError = tr(event && event.error ? 'ui.map.error.base' : 'ui.map.error.render');
         });
         this.map.on('move', this.syncScreen);
         this.map.on('zoom', () => { this.mapZoom = this.map.getZoom(); });
@@ -478,6 +575,16 @@
             center: { lat: center.lat, lng: center.lng }
           });
         });
+      },
+      retryMap() {
+        clearTimeout(this.mapTimer);
+        if (this.map) {
+          try { this.map.remove(); } catch (error) { /* already gone */ }
+          this.map = null;
+        }
+        this.mapReady = false;
+        this.mapError = '';
+        this.$nextTick(() => this.initMap());
       },
       mapCameraDuration() {
         return this.reduced || !this.prefs.animations ? 0 : 620;
@@ -506,6 +613,11 @@
         });
       },
       syncScreen() {
+        const stage = this.$refs.stage;
+        if (stage) {
+          const rect = stage.getBoundingClientRect();
+          if (rect.width && rect.height) this.stageSize = { w: Math.round(rect.width), h: Math.round(rect.height) };
+        }
         if (!this.map || !this.mapReady) {
           this.screenClusters = [];
           return;
@@ -537,11 +649,18 @@
         if (cluster.sites.length > 1) {
           const bounds = new window.maplibregl.LngLatBounds();
           cluster.sites.forEach((point) => bounds.extend([point.lng, point.lat]));
-          this.map.fitBounds(bounds, { padding: 90, maxZoom: 11, duration: this.mapCameraDuration() });
+          this.map.fitBounds(bounds, { padding: this.fitPadding(), maxZoom: 11, duration: this.mapCameraDuration() });
           this.announce = tr('ui.map.announce.cluster', { count: cluster.sites.length });
           return;
         }
         this.selectSite(cluster.sites[0].id);
+      },
+      // The phone canvas is short and keeps its control stack on the right edge:
+      // symmetric 90px padding left the site pills under those controls.
+      fitPadding() {
+        return window.matchMedia('(max-width: 720px)').matches
+          ? { top: 24, right: 110, bottom: 24, left: 24 }
+          : 90;
       },
       zoomMap(factor) {
         if (!this.map) return;
@@ -551,7 +670,8 @@
         if (!this.map || !this.sitePoints.length) return;
         const bounds = new window.maplibregl.LngLatBounds();
         this.sitePoints.forEach((point) => bounds.extend([point.lng, point.lat]));
-        this.map.fitBounds(bounds, { padding: 90, maxZoom: 11, duration: this.mapCameraDuration() });
+        this.map.fitBounds(bounds, { padding: this.fitPadding(), maxZoom: 11, duration: this.mapCameraDuration() });
+        this.pendingFit = false;
       },
       focusActiveSite(animate) {
         if (!this.map || !this.activeSiteGeo || !this.activeSiteId) return;
@@ -1005,7 +1125,9 @@
             <p class="eyebrow">{{ $t('ui.map.explorer.eyebrow') }}</p>
             <h1 id="infra-title">{{ $t('ui.map.explorer.title') }}</h1>
             <p class="map-page__meta mono">
-              {{ metaSegments }}
+              <template v-for="(part, index) in metaParts" :key="part">
+                <span class="map-page__meta-part">{{ part }}</span><span v-if="index < metaParts.length - 1" class="map-page__meta-sep" aria-hidden="true"> · </span>
+              </template>
             </p>
           </div>
           <nav class="infra-tabs" :aria-label="$t('ui.map.aria.view_mode')">
@@ -1140,7 +1262,7 @@
           <aside class="map-tree" data-od-id="map-locations" :aria-label="$t('ui.map.aria.locations')">
             <header class="map-tree__head">
               <h2>{{ $t('ui.map.tree.locations') }}</h2>
-              <span class="mono">{{ $t('ui.map.tree.rooms_count', { count: counts.rooms }) }}</span>
+              <span class="mono">{{ counts.sites }} {{ $t('ui.map.meta.sites', counts.sites) }} · {{ counts.floors }} {{ $t('ui.map.meta.floors', counts.floors) }}</span>
             </header>
             <ul class="loc-tree">
               <li v-for="site in tree" :key="site.id" class="loc-tree__site">
@@ -1202,6 +1324,25 @@
             <div v-show="level === 'geo'" class="map-stage" data-od-id="map-geo">
               <div ref="mapCanvas" class="map-canvas" role="application"
                    :aria-label="$t('ui.map.aria.map_canvas')"></div>
+              <div v-if="!mapReady && !mapError && sitePoints.length" class="map-preview" aria-hidden="true">
+                <span v-for="cluster in previewClusters" :key="'preview-' + cluster.id" class="map-preview__marker"
+                      :style="{ left: cluster.x + 'px', top: cluster.y + 'px' }">
+                  <span class="map-preview__dot"></span>
+                  <span class="map-preview__count mono">{{ cluster.count }}</span>
+                  <span class="map-preview__label">{{ cluster.title }}</span>
+                </span>
+                <span class="map-preview__note">{{ $t('ui.map.preview.loading') }}</span>
+              </div>
+              <!-- Without a canvas the sites still have to be somewhere: the
+                   projected chips would land under the error card. The fallback
+                   lists them at the foot of the stage, clear of the notice. -->
+              <div v-if="mapError && previewClusters.length" class="map-fallback" aria-hidden="true">
+                <span v-for="cluster in previewClusters" :key="'fallback-' + cluster.id" class="map-preview__marker">
+                  <span class="map-preview__dot"></span>
+                  <span class="map-preview__count mono">{{ cluster.count }}</span>
+                  <span class="map-preview__label">{{ cluster.title }}</span>
+                </span>
+              </div>
               <div class="map-overlay" aria-hidden="true">
                 <span v-for="label in screenLabels" :key="'label-' + label.name + label.kind"
                       class="map-label" :class="'map-label--' + label.kind"
@@ -1219,31 +1360,37 @@
                 </button>
               </div>
               <div class="map-controls" role="group" :aria-label="$t('ui.map.aria.map_controls')">
-                <button type="button" class="icon-button" :aria-label="$t('ui.map.aria.zoom_in')" @click="zoomMap(1.4)">
+                <button type="button" class="icon-button" :disabled="!mapReady" :aria-label="$t('ui.map.aria.zoom_in')" @click="zoomMap(1.4)">
                   <app-icon name="plus"></app-icon>
                 </button>
-                <button type="button" class="icon-button" :aria-label="$t('ui.map.aria.zoom_out')" @click="zoomMap(0.7)">
+                <button type="button" class="icon-button" :disabled="!mapReady" :aria-label="$t('ui.map.aria.zoom_out')" @click="zoomMap(0.7)">
                   <app-icon name="minus"></app-icon>
                 </button>
-                <span class="map-controls__value mono">{{ mapZoomLabel }}</span>
-                <button type="button" class="icon-button" :aria-label="$t('ui.map.aria.fit_sites')" @click="fitSites">
+                <span v-if="mapReady" class="map-controls__value mono">{{ mapZoomLabel }}</span>
+                <button type="button" class="icon-button" :disabled="!mapReady" :aria-label="$t('ui.map.aria.fit_sites')" @click="fitSites">
                   <app-icon name="grid"></app-icon>
                 </button>
-                <button type="button" class="icon-button" :aria-pressed="prefs.base === 'detalle' ? 'true' : 'false'"
+                <button type="button" class="icon-button map-controls__base" :aria-pressed="prefs.base === 'detalle' ? 'true' : 'false'"
                         :aria-label="$t('ui.map.aria.toggle_base')" @click="toggleBase">
                   <app-icon name="layers"></app-icon>
                 </button>
               </div>
-              <p v-if="legend.length" class="map-legend" :aria-label="$t('ui.map.aria.legend')">
+              <p v-if="mapReady && legend.length" class="map-legend" :aria-label="$t('ui.map.aria.legend')">
                 <span v-for="item in legend" :key="item.id" class="map-legend__item">
                   <span class="graph-swatch" :class="'graph-swatch--' + item.id" aria-hidden="true"></span>{{ item.label }}
                 </span>
               </p>
-              <p class="map-attribution">{{ $t('ui.map.attribution') }}</p>
-              <p v-if="mapError" class="map-error" role="alert">
-                <app-icon name="alert"></app-icon> {{ mapError }}
+              <p v-if="mapReady" class="map-attribution">{{ $t('ui.map.attribution') }}</p>
+              <p v-if="!mapReady && !mapError" class="map-status" :class="{ 'map-status--quiet': sitePoints.length }" role="status" aria-live="polite">
+                <span class="noc-spinner" aria-hidden="true"></span>{{ $t('ui.map.state.loading') }}
               </p>
-              <p v-if="!sitePoints.length" class="map-empty">{{ $t('ui.map.empty.no_sites') }}</p>
+              <div v-if="mapError" class="map-error" role="alert">
+                <app-icon name="alert"></app-icon>
+                <p>{{ mapError }} {{ $t('ui.map.error.sites_still_available') }}</p>
+                <button type="button" class="btn btn--secondary btn--small" @click="retryMap">{{ $t('ui.map.action.retry') }}</button>
+              </div>
+              <p v-if="!sitePoints.length && !mapSourceLoading && !mapSourceFailed" class="map-empty">{{ $t('ui.map.empty.no_sites') }}</p>
+              <a v-if="!sitePoints.length && !mapSourceLoading && !mapSourceFailed && canEdit" class="text-button" href="#/configuracion/sedes">{{ $t('ui.map.empty.add_site') }}</a>
             </div>
 
             <div v-show="level === 'floor'" class="map-stage map-stage--floor" data-od-id="map-floor">
@@ -1474,7 +1621,7 @@
                 <div>
                   <p class="eyebrow">{{ $t('ui.map.filter.site') }}</p>
                   <h2>{{ activeSite.label }}</h2>
-                  <p class="mono map-inspector__code">{{ activeSiteGeo ? activeSiteGeo.lat.toFixed(4) + ', ' + activeSiteGeo.lng.toFixed(4) : '' }}</p>
+                  <p v-if="activeSiteGeo && activeSiteGeo.address" class="map-inspector__address">{{ activeSiteGeo.address }}</p>
                 </div>
                 <button type="button" class="icon-button" :aria-label="$t('ui.map.aria.clear_selection')" @click="activeSiteId = ''">
                   <app-icon name="close"></app-icon>
@@ -1534,6 +1681,13 @@
                     </span>
                     <span class="mono">{{ site.count }}</span>
                   </button>
+                </li>
+                <li v-if="counts.unplaced">
+                  <div class="map-per-site__row map-per-site__row--static">
+                    <span class="map-per-site__name">{{ $t('ui.map.inspector.unplaced') }}</span>
+                    <span class="map-per-site__bar" aria-hidden="true"></span>
+                    <span class="mono">{{ counts.unplaced }}</span>
+                  </div>
                 </li>
               </ul>
               <dl class="map-facts">

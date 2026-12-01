@@ -646,7 +646,7 @@ test('the installer result shows the sanitized server error and limitations inst
   const rendered = nodeText(ui.mount.root);
   assert.match(rendered, /La configuración de Hermes no se pudo validar\./);
   assert.match(rendered, /El perfil existente se conservó sin migrar\./);
-  assert.doesNotMatch(rendered, /no confirmó una conexión MCP real/);
+  assert.doesNotMatch(rendered, /no se pudo confirmar la conexión|no está confirmada|no está verificada/i);
 });
 
 test('administrative writes cross the canonical transport with JSON and CSRF', async () => {
@@ -739,7 +739,7 @@ test('the wizard installs only the exact inspected target and reports unverified
   assert.deepEqual(plain(vm.result.conflicts), ['/srv/opencode/AGENTS.md']);
   await ui.settle();
   assert.match(nodeText(ui.mount.root), /Versión: 1\.4\.0/);
-  assert.match(nodeText(ui.mount.root), /no confirmó una conexión MCP real/);
+  assert.match(nodeText(ui.mount.root), /no se pudo confirmar la conexión|no está confirmada|no está verificada/i);
 });
 
 test('the installer refuses a local target that changed after inspection', async () => {
@@ -829,7 +829,7 @@ test('an in-flight inspection cannot overwrite a target that changed while it wa
   assert.equal(vm.detection, null);
   assert.equal(vm.detecting, false);
   assert.equal(vm.target.version, '1.4.0');
-  assert.doesNotMatch(vm.detectError, /inspección de destino válida/i);
+  assert.doesNotMatch(vm.detectError, /No se pudo revisar el destino/i);
 
   vm.mcp.url = 'http://127.0.0.1:8000/mcp';
   vm.mcp.secretRef = 'ITSM_MCP_TOKEN';
@@ -978,7 +978,7 @@ test('an arbitrary 200 without the canonical target envelope is not installable'
 
   assert.equal(await vm.detect(), false);
   assert.equal(vm.detection, null);
-  assert.match(vm.detectError, /inspección de destino válida/i);
+  assert.match(vm.detectError, /No se pudo revisar el destino/i);
   assert.equal(vm.canNext, false);
 });
 
@@ -1034,7 +1034,7 @@ test('a remote install exports a bound request and verifies only after importing
 
   vm.receiptText = '{not json';
   assert.equal(await vm.importWizardReceipt(), false);
-  assert.match(vm.receiptError, /JSON/i);
+  assert.match(vm.receiptError, /El resultado pegado no se pudo leer/i);
   assert.equal(ui.calls.some(call => call.path === '/agent/integrations/receipts'), false);
 
   vm.receiptText = JSON.stringify({ requestDigest: 'digest-1', handshake: 'ok' });
@@ -1129,7 +1129,7 @@ test('instance quota routing saves exact direct and managed fields for provider 
 
   ui.vm.instanceDraft.managedProviderId = '';
   assert.equal(await ui.vm.saveInstance(), false);
-  assert.match(ui.vm.instanceError, /proveedor global/i);
+  assert.match(ui.vm.instanceError, /proveedor de la empresa/i);
   assert.equal(ui.calls.some(call => call.path === '/agent/integrations/instances/' + ENGINE_ID), false);
 
   Object.assign(ui.vm.instanceDraft, {
@@ -1233,7 +1233,7 @@ test('an instance validation refusal shows the server-safe reason and field deta
   });
 
   assert.equal(await vm.saveInstance(), false);
-  assert.match(vm.instanceError, /El servidor rechazó la solicitud: secretRef ITSM_OPENCODE_VERIFY_PASSWORD does not resolve to a configured secret/);
+  assert.match(vm.instanceError, /No se pudo completar: secretRef ITSM_OPENCODE_VERIFY_PASSWORD does not resolve to a configured secret/);
   assert.match(nodeText(mounted.root), /does not resolve to a configured secret/);
 
   failure = {
@@ -1352,7 +1352,7 @@ test('policy distinguishes zero from unlimited, saves both defaults and cancels 
   assert.equal(ui.vm.canManageQuota, true);
   assert.equal(ui.vm.quotaDraft.companyMode, 'limited');
   assert.equal(Boolean(findNode(ui.mount.root, node => node.props && node.props.id === 'quota-personal-limit')), false);
-  assert.match(nodeText(ui.mount.root), /Personales: consumo registrado, sin límite diario/);
+  assert.match(nodeText(ui.mount.root), /Personal: se registra el consumo, sin límite/);
   assert.equal(ui.vm.quotaLimitText(null, true), 'Ilimitado');
   assert.equal(ui.vm.quotaLimitText(0, true), '0 tokens · sin admisión');
   const text = nodeText(ui.mount.root);
@@ -1479,8 +1479,8 @@ test('the report preserves server totals, null cells and legacy attribution', as
   assert.match(rendered, /Sin atribuir \(legado\)/);
   assert.match(rendered, /Legado sin atribuir/);
   assert.match(rendered, /No disponible/);
-  assert.match(rendered, /no se suman al total/i);
-  assert.match(rendered, /no pagina/i);
+  assert.match(rendered, /Los totales ya vienen calculados/i);
+  assert.match(rendered, /nunca como cero/i);
 
   ui.vm.quotaReportFilters.userId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
   ui.vm.quotaReportFilters.providerId = 'openai';
@@ -1505,7 +1505,7 @@ test('the report preserves server totals, null cells and legacy attribution', as
   }
   ui.vm.quotaReportFilters.userId = 'ana';
   assert.equal(await ui.vm.loadQuotaReport(), false);
-  assert.match(ui.vm.quotaReportError, /UUID/);
+  assert.match(ui.vm.quotaReportError, /no escribas su nombre/);
 
   assert.equal(await ui.vm.loadQuotaPending(), true);
   assert.match(ui.state.pendingQuery, /limit=100/);
@@ -1782,8 +1782,13 @@ test('personal balance is recorded without a daily limit and never offers a rema
   const ui = surface({ usage: usagePayload({ funding: { company: quotaBalance(), personal } }) });
   await ui.settle();
   const text = nodeText(ui.mount.root);
-  assert.match(text, /Límite: Sin límite diario · Solo registro/);
-  assert.match(text, /Disponible: No aplica: se usa tu propia clave/);
+  assert.match(text, /Hoy 250 de 1000 tokens/);
+  // The remainder is arithmetic; printing it under every card is noise.
+  assert.doesNotMatch(text, /quedan 700/);
+  assert.match(text, /Hoy 4200 tokens · tu propia clave/);
+  // Accounting fields stay in the admin report, not in the person's card.
+  assert.doesNotMatch(text, /Solo registro|Histórico sin atribuir|Precisión: medido/);
+  assert.doesNotMatch(text, /No se sabe quién paga/);
   assert.doesNotMatch(text, /Límite diario personal/);
 });
 
@@ -1842,9 +1847,9 @@ test('new providers discover models automatically and owners mark multimodal cap
   const panel = findNode(ui.mount.root, node => node.props && node.props.id === 'provider-new-personal');
   await panel.props.onClick();
   await ui.settle();
-  const selection = findNode(ui.mount.root, node => node.props && node.props.id === 'provider-model-selection');
-  assert.equal(selection.props.value, 'auto');
-  assert.equal(Boolean(findNode(ui.mount.root, node => node.props && node.props.id === 'provider-models')), false, 'auto mode asks for no model list');
+  // A new provider never asks how to choose models: discovery decides.
+  assert.equal(Boolean(findNode(ui.mount.root, node => node.props && node.props.id === 'provider-model-selection')), false, 'no model-selection control');
+  assert.equal(Boolean(findNode(ui.mount.root, node => node.props && node.props.id === 'provider-models')), false, 'no manual model list');
   const vm = ui.vm;
   vm.draft.name = 'Nuevo';
   vm.draft.baseUrl = 'https://nuevo.example/v1';
@@ -1904,4 +1909,100 @@ test('editing one model capability preserves existing owner marks for other mode
   await ui.vm.saveProvider();
   const patch = ui.calls.find(call => call.method === 'PATCH' && call.path === '/agent/providers/' + PERSONAL_PROVIDER_ID);
   assert.deepEqual(plain(patch.body.modelCapabilities), { a: { image: true, file: false }, b: { image: null, file: true } });
+});
+
+test('manual provider mode offers the discovered models and keeps free text inside advanced', async () => {
+  const provider = {
+    id: PERSONAL_PROVIDER_ID,
+    name: 'Proveedor',
+    scope: 'personal',
+    baseUrl: 'https://api.example/v1',
+    models: [],
+    modelSelection: 'auto',
+    discoveredModels: [{ id: 'vision-model', inputModalities: ['text', 'image'] }, { id: 'text-model', inputModalities: null }],
+    modelCapabilities: {},
+    discovery: { code: 'ok', checkedAt: '2026-10-27T12:00:00Z', count: 2 },
+    enabled: true,
+    credentialConfigured: true,
+    credentialStatus: 'primary'
+  };
+  const ui = surface({ component: 'AgentProvidersPanel', providers: { items: [provider], canManageGlobal: false, canManagePersonal: true, credentialStorageAvailable: true }, can: () => true });
+  await ui.settle();
+  assert.equal(ui.vm.editProvider(ui.vm.items[0]), true);
+  ui.vm.draft.modelSelection = 'manual';
+  await ui.settle();
+
+  const picker = findNode(ui.mount.root, node => node.props && String(node.props.class || '').includes('agent-model-picker'));
+  assert.ok(picker, 'the discovered models render as a picker');
+  const boxes = collectNodes(picker, node => node.tag === 'input' && node.props && node.props.type === 'checkbox');
+  assert.equal(boxes.length, 2, 'each discovered model is offered as a choice');
+  const textarea = findNode(ui.mount.root, node => node.props && node.props.id === 'provider-models');
+  assert.ok(textarea, 'free text stays reachable');
+  const details = findNode(ui.mount.root, node => node.tag === 'details');
+  assert.ok(details, 'free text lives inside the advanced block');
+  assert.ok(findNode(details, node => node.props && node.props.id === 'provider-models'), 'the manual textarea is inside advanced');
+
+  ui.vm.toggleProviderModel('vision-model', true);
+  assert.equal(await ui.vm.saveProvider(), true);
+  const patch = ui.calls.filter(call => call.method === 'PATCH' && call.path === '/agent/providers/' + PERSONAL_PROVIDER_ID).pop();
+  assert.deepEqual(plain(patch.body.models), ['vision-model']);
+});
+
+test('the provider panel asks for nothing when the role cannot read providers', async () => {
+  const ui = surface({ component: 'AgentProvidersPanel', providers: providersPayload(), can: () => false });
+  await ui.settle();
+  assert.equal(ui.calls.filter(call => call.path === '/agent/providers').length, 0, 'no forbidden request is sent');
+  assert.equal(ui.vm.error, '');
+  assert.equal(findNode(ui.mount.root, node => node.props && node.props.id === 'provider-new-global'), null);
+  assert.equal(findNode(ui.mount.root, node => node.props && node.props.id === 'provider-new-personal'), null);
+});
+
+test('the instance editor chooses the model from the discovered list, not free text', async () => {
+  const ui = surface({ component: 'AgentIntegrationsSettings', can: () => true });
+  await ui.settle();
+  const instance = ui.vm.adminInstances.find(item => item.id === ENGINE_ID);
+  assert.ok(instance, 'the registered instance is listed');
+  assert.equal(ui.vm.editInstance(instance), undefined);
+  await ui.settle();
+
+  const select = findNode(ui.mount.root, node => node.props && node.props.id === 'agent-instance-default');
+  assert.ok(select, 'the default model control is rendered');
+  assert.equal(select.tag, 'select', 'it is a choice, not a text field');
+  const options = collectNodes(select, node => node.tag === 'option').map(node => node.props && node.props.value);
+  assert.deepEqual(plain(options), ['', 'opencode/free-a', 'opencode/free-b']);
+  assert.equal(ui.vm.instanceDraft.defaultModel, 'opencode/free-a');
+
+  // The catalog only offers models the provider announced; there is no
+  // free-text escape hatch that the backend would reject.
+  assert.equal(Boolean(findNode(ui.mount.root, node => node.props && node.props.id === 'agent-instance-default-custom')), false, 'no free-text model field');
+});
+
+test('a 503 from the engines endpoint reads as a human sentence', async () => {
+  const ui = surface({ component: 'AgentEnginePicker', can: () => false });
+  await ui.settle();
+  ui.c.AssetAccess.request = async (target, path) => {
+    if (path === '/agent/engines') {
+      const failure = new Error('service unavailable');
+      failure.status = 503;
+      throw failure;
+    }
+    return {};
+  };
+  assert.equal(await ui.vm.loadAgentEngines(), false);
+  assert.equal(ui.vm.agentEnginesError, 'El servicio no está disponible. Inténtalo de nuevo.');
+});
+
+test('a bare 503 while loading providers reads as a sentence, not backend prose', async () => {
+  const ui = surface({ component: 'AgentProvidersPanel', can: () => true });
+  await ui.settle();
+  ui.c.AssetAccess.request = async (target, path) => {
+    if (path === '/agent/providers') {
+      const failure = new Error('agent integrations are not configured');
+      failure.status = 503;
+      throw failure;
+    }
+    return {};
+  };
+  assert.equal(await ui.vm.loadProviders(), false);
+  assert.equal(ui.vm.error, 'No se pudieron consultar los proveedores.');
 });

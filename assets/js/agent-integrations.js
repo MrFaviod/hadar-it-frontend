@@ -219,6 +219,9 @@
   }
 
   function engineLabel(value) {
+    // The built-in chat is a product surface, not the library that runs it:
+    // its implementation name never reaches the interface.
+    if (value === 'pydantic') return tr('ui.agents.engine_builtin');
     return ENGINE_LABELS[value] || text(value) || tr('ui.agents.engine');
   }
 
@@ -290,6 +293,26 @@
   function modelLabel(model) {
     const name = text(model && model.name, text(model && model.id));
     return model && model.free === true ? name + ' · ' + tr('ui.agents.model_free') : name;
+  }
+
+  // The server's own message is product copy and wins; a bare 503 carries
+  // backend prose ("agent integrations are not configured"), so the screen gets
+  // a sentence about the service instead.
+  function requestErrorText(error, fallbackKey) {
+    if (error && error.status === 503 && !text(error.serverMessage)) return tr('ui.errors.unavailable');
+    return (error && (error.serverMessage || error.message)) || tr(fallbackKey);
+  }
+
+  // An engine reports its failures as backend prose in English. Only the closed
+  // cause reaches the screen: the raw sentence never renders.
+  function engineFailureMessage(raw) {
+    const value = text(raw).toLowerCase();
+    if (!value) return '';
+    if (value.indexOf('model') !== -1 &&
+        (value.indexOf('not configured') !== -1 || value.indexOf('no model') !== -1 || value.indexOf('missing') !== -1)) {
+      return tr('ui.agents.error_model_not_configured');
+    }
+    return tr('ui.agents.error_engines_load');
   }
 
   // Exact instance-administration seam: quota routing is an explicit operator
@@ -586,7 +609,9 @@
         if (this.quotaSelectedFunding === 'company') {
           return tr('ui.agents.quota_notice_company');
         }
-        return tr('ui.agents.quota_notice_unknown');
+        // Unknown billing is an internal uncertainty, not a fact worth a
+        // sentence: the two account cards already say what is known.
+        return '';
       },
       quotaAccounts() {
         return [
@@ -628,6 +653,33 @@
           estimated: this.quotaTokenText(precision.estimated),
           unavailable: this.quotaTokenText(precision.unavailable)
         });
+      },
+      /* A person reads one line per account: today's use against the limit.
+       * The five accounting fields stay available to the admin report. */
+      quotaAccountLine(balance) {
+        if (!balance) return tr('ui.agents.not_available');
+        const consumed = quotaToken(balance.consumed);
+        const used = consumed === null ? tr('ui.agents.not_available') : formatTokens(consumed);
+        if (balance.recordOnly) return tr('ui.agents.quota_line_record_only', { used });
+        if (balance.unlimited) return tr('ui.agents.quota_line_unlimited', { used });
+        const limitValue = quotaToken(balance.limit);
+        const limit = limitValue === null ? tr('ui.agents.not_available') : formatTokens(limitValue);
+        // "quedan N" repeated the same number the line already states; the
+        // limit and today's use are the decision, the remainder is arithmetic.
+        return tr('ui.agents.quota_line_used', { used, limit });
+      },
+      // "23 nov 2026", not the raw ISO day the ledger stores.
+      quotaDayText(day) {
+        const value = text(day);
+        const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+        if (!match) return value || tr('ui.agents.quota_day_unreported');
+        const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+        const locale = (typeof document !== 'undefined' && document.documentElement && document.documentElement.lang) || 'es';
+        try {
+          return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
+        } catch (error) {
+          return value;
+        }
       },
       quotaEngineStatus(instance) {
         const quota = instance && instance.quota && typeof instance.quota === 'object' && !Array.isArray(instance.quota) ? instance.quota : null;
@@ -706,7 +758,7 @@
             this.quotaLoading = false;
             this.quotaError = tr('ui.agents.error_quota_session');
           } else {
-            this.quotaError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_load');
+            this.quotaError = requestErrorText(error, 'ui.agents.error_quota_load');
           }
           return false;
         } finally {
@@ -846,13 +898,19 @@
         return instance && Array.isArray(instance.models) ? instance.models.filter(model => model && typeof model.id === 'string') : [];
       },
       agentDiscoveryErrors() {
+        const activeId = this.agentPreference && this.agentPreference.instanceId;
         return this.agentInstanceList
           .filter(instance => instance && text(instance.error))
           .map(instance => ({
             id: instance.id,
             label: this.agentInstanceLabel(instance),
-            error: text(instance.error)
-          }));
+            error: engineFailureMessage(instance.error)
+          }))
+          .filter(failure => !!failure.error)
+          // A missing model on the active chat is a setup state with its own
+          // notice and action, not a red failure repeated above the log.
+          .filter(failure => !(failure.id === activeId &&
+            failure.error === tr('ui.agents.error_model_not_configured')));
       },
       agentActiveModel() {
         const id = this.agentPreference && this.agentPreference.model;
@@ -888,7 +946,15 @@
         if (!instance) return '';
         const engine = engineLabel(instance.engine);
         const version = text(instance.version);
-        return (text(instance.name, engine) + ' · ' + engine) + (version ? ' ' + version : '');
+        const rawName = text(instance.name);
+        // The built-in instance is stored under the library's own name. That
+        // name is internal: a person sees what the chat is, not what runs it.
+        const libraryName = text(instance.engine) === 'pydantic' && rawName.toLowerCase() === 'pydantic ai';
+        const name = !rawName || libraryName ? engine : rawName;
+        // A built-in instance already carries the engine's own name; repeating it
+        // produced "Pydantic AI · Pydantic AI".
+        const head = name.toLowerCase() === engine.toLowerCase() ? name : name + ' · ' + engine;
+        return head + (version ? ' ' + version : '');
       },
       // Only the profile or instance name already authorized by discovery is
       // shown; endpoints, directories and credentials never reach this label.
@@ -996,7 +1062,9 @@
           this.agentEnginesAvailable = !(error && error.status === 404);
           this.agentEnginesError = error && error.status === 404
             ? ''
-            : (error && (error.serverMessage || error.message)) || tr('ui.agents.error_engines_load');
+            : (error && error.status === 503
+              ? tr('ui.errors.unavailable')
+              : ((error && error.message) || tr('ui.agents.error_engines_load')));
           return false;
         } finally {
           if (this.isCurrentAgentEpoch(epoch)) this.agentEnginesLoading = false;
@@ -1018,7 +1086,7 @@
         } catch (error) {
           if (token !== this.agentPreferenceEpoch || userId !== this.app.activeUserId || !this.isCurrentAgentEpoch(epoch)) return false;
           if (error && error.name === 'AbortError') return false;
-          this.agentSelectionNotice = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_preference_save');
+          this.agentSelectionNotice = requestErrorText(error, 'ui.agents.error_preference_save');
           return false;
         }
       },
@@ -1136,7 +1204,7 @@
         </header>
         <p v-if="agentEnginesError" class="agent-note agent-note--error" role="alert">{{ agentEnginesError }}</p>
         <div v-if="agentEnginesLoaded && agentInstanceList.length" class="agent-engine__grid">
-          <div class="field">
+          <div v-if="agentEngineChoices.length > 1" class="field">
             <label class="field__label" for="agent-engine-instance">{{ $t('ui.agents.engine') }}</label>
             <select id="agent-engine-instance" class="input-shell" :value="agentEngineValue" @change="onEngine">
               <option v-for="choice in agentEngineChoices" :key="choice.value" :value="choice.value" :disabled="choice.disabled">
@@ -1153,15 +1221,18 @@
             </select>
             <p class="field__hint">{{ $t('ui.agents.profile_hint') }}</p>
           </div>
-          <div class="field">
+          <div v-if="agentModels.length || agentActiveEngine !== 'pydantic'" class="field">
             <label class="field__label" for="agent-engine-model">{{ $t('ui.agents.model') }}</label>
             <select id="agent-engine-model" class="input-shell" :value="agentPreference.model" @change="onModel" :disabled="!agentModels.length">
               <option v-if="!agentModels.length" value="">{{ $t('ui.agents.no_models_announced') }}</option>
               <option v-for="model in agentModels" :key="model.id" :value="model.id">{{ agentModelLabel(model) }}</option>
             </select>
-            <p v-if="agentActiveInstance && !agentModels.length" class="field__hint">{{ $t('ui.agents.models_hint') }}</p>
+            <p v-if="agentActiveInstance && !agentModels.length" class="field__hint">{{ $t('ui.agents.models_hint_engine') }}</p>
           </div>
         </div>
+        <!-- El asistente incluido no elige modelo: un selector vacío aquí sólo
+             decía "Sin modelos" y parecía una configuración a medias. -->
+        <p v-if="agentActiveEngine === 'pydantic' && !agentModels.length" class="agent-engine__builtin">{{ $t('ui.agents.builtin_no_model') }}</p>
         <ul v-if="agentDiscoveryErrors.length" class="agent-engine__errors" role="alert" :aria-label="$t('ui.agents.discovery_errors_label')">
           <li v-for="failure in agentDiscoveryErrors" :key="failure.id" class="agent-note agent-note--error">
             {{ failure.label }}: {{ failure.error }}
@@ -1173,27 +1244,21 @@
           <span class="agent-tag" v-for="capability in agentCapabilityList" :key="capability.key">{{ capability.label }}</span>
         </div>
         <template v-if="showBudget">
-          <p v-if="agentBudgetSummary" class="agent-budget">{{ agentBudgetSummary }}</p>
           <section class="agent-quota" aria-labelledby="agent-quota-title">
             <div class="agent-quota__head">
               <h3 id="agent-quota-title" class="agent-quota__title">{{ $t('ui.agents.daily_quota_title') }}</h3>
               <button type="button" class="btn btn--ghost btn--small" :disabled="quotaLoading" @click="loadQuota">{{ quotaLoading ? $t('ui.agents.refreshing') : $t('ui.agents.refresh_quota') }}</button>
             </div>
+            <p class="agent-quota__meta">{{ $t('ui.agents.quota_scale') }}</p>
             <p v-if="quotaLoading && !quotaLoaded" class="agent-quota__meta" role="status">{{ $t('ui.agents.loading_quota') }}</p>
             <p v-if="quotaError" class="agent-note agent-note--error" role="alert">{{ quotaError }}</p>
             <p v-if="quotaUnavailable" class="agent-budget agent-budget--note">{{ $t('ui.agents.quota_unavailable_note') }}</p>
             <template v-if="quotaHasData">
-              <p class="agent-quota__meta">{{ $t('ui.agents.quota_day', { day: quotaPeriodDay || $t('ui.agents.quota_day_unreported'), timezone: quotaTimezone || $t('ui.agents.quota_timezone_unreported') }) }}<template v-if="quotaPendingTimezone"> · {{ $t('ui.agents.quota_pending_change', { timezone: quotaPendingTimezone, day: quotaPendingEffectiveDay || $t('ui.agents.quota_next_safe_day') }) }}</template></p>
+              <p class="agent-quota__meta">{{ quotaTimezone ? $t('ui.agents.quota_day_line', { day: quotaDayText(quotaPeriodDay), timezone: quotaTimezone }) : quotaDayText(quotaPeriodDay) }}<template v-if="quotaPendingTimezone"> · {{ $t('ui.agents.quota_pending_change', { timezone: quotaPendingTimezone, day: quotaPendingEffectiveDay || $t('ui.agents.quota_next_safe_day') }) }}</template></p>
               <dl class="agent-quota__accounts">
                 <div v-for="account in quotaAccounts" :key="account.scope" class="agent-quota__account" :class="{ 'is-selected': account.selected }">
                   <dt>{{ account.label }}<span v-if="account.selected" class="agent-tag">{{ $t('ui.agents.current_context') }}</span></dt>
-                  <dd v-if="account.balance">
-                    <span>{{ $t('ui.agents.limit', { value: quotaLimitText(account.balance), source: quotaLimitSourceLabel(account.balance.limitSource) }) }}</span>
-                    <span>{{ $t('ui.agents.consumed_reserved', { consumed: quotaAmountText(account.balance.consumed), reserved: quotaAmountText(account.balance.reserved) }) }}</span>
-                    <span>{{ $t('ui.agents.available', { value: quotaAvailableText(account.balance) }) }}</span>
-                    <span>{{ $t('ui.agents.pending_precision', { pending: quotaTokenText(account.balance.pendingCount), precision: quotaPrecisionText(account.balance) }) }}</span>
-                    <span>{{ $t('ui.agents.legacy_unattributed', { value: quotaAmountText(account.balance.legacy) }) }}</span>
-                  </dd>
+                  <dd v-if="account.balance" class="agent-quota__line">{{ quotaAccountLine(account.balance) }}</dd>
                   <dd v-else>{{ $t('ui.agents.not_available') }}</dd>
                 </div>
               </dl>
@@ -1211,6 +1276,7 @@
       app: { type: Object, required: true },
       draft: { type: Object, required: true },
       identities: { type: Array, default: () => [] },
+      models: { type: Array, default: () => [] },
       busy: { type: Boolean, default: false },
       error: { type: String, default: '' },
       canManageQuota: { type: Boolean, default: false }
@@ -1230,6 +1296,21 @@
     computed: {
       external() {
         return this.draft.engine !== 'pydantic';
+      },
+      modelChoices() {
+        const seen = {};
+        const choices = [];
+        (Array.isArray(this.models) ? this.models : []).forEach(model => {
+          const id = text(model && model.id);
+          if (!id || seen[id]) return;
+          seen[id] = true;
+          choices.push({ id, name: text(model && model.name, id) });
+        });
+        // A saved model the engine no longer announces stays selectable, so
+        // opening the form never silently rewrites the stored choice.
+        const current = text(this.draft.defaultModel);
+        if (current && !seen[current]) choices.push({ id: current, name: current });
+        return choices;
       },
       quotaGlobalProviders() {
         return this.quotaProviders
@@ -1323,7 +1404,7 @@
             return false;
           }
           this.quotaProviders = [];
-          this.quotaProvidersError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_providers_load');
+          this.quotaProvidersError = requestErrorText(error, 'ui.agents.error_providers_load');
           return false;
         } finally {
           if (this.isCurrentQuotaProvider(epoch)) {
@@ -1345,7 +1426,7 @@
             <select id="agent-instance-engine" class="input-shell" v-model="draft.engine" :disabled="!!draft.id">
               <option value="opencode">OpenCode</option>
               <option value="hermes">Hermes</option>
-              <option value="pydantic">Pydantic AI</option>
+              <option value="pydantic">{{ $t('ui.agents.engine_builtin') }}</option>
             </select>
           </div>
           <div v-if="external" class="field">
@@ -1372,7 +1453,12 @@
           </div>
           <div class="field">
             <label class="field__label" for="agent-instance-default">{{ $t('ui.agents.default_model') }}</label>
-            <input id="agent-instance-default" class="input-shell" v-model.trim="draft.defaultModel" maxlength="200" :aria-describedby="canManageQuota && draft.quotaMode === 'managed' ? 'agent-instance-default-help' : null">
+            <select v-if="modelChoices.length" id="agent-instance-default" class="input-shell" v-model="draft.defaultModel" :disabled="busy">
+              <option value="">{{ $t('ui.agents.select_model') }}</option>
+              <option v-for="model in modelChoices" :key="model.id" :value="model.id">{{ model.name }}</option>
+            </select>
+            <p v-else class="field__hint">{{ $t('ui.agents.no_models_announced') }}</p>
+            <p v-if="modelChoices.length" class="field__hint">{{ $t('ui.agents.models_discovered_hint') }}</p>
             <p v-if="canManageQuota && draft.quotaMode === 'managed'" id="agent-instance-default-help" class="field__hint">{{ $t('ui.agents.default_model_hint') }}</p>
           </div>
           <div class="field">
@@ -2357,13 +2443,20 @@
     },
     computed: {
       globalAllowed() { return this.canManageGlobal && !!(this.app.can && this.app.can(ADMIN_PERMISSION)); },
-      personalAllowed() { return this.canManagePersonal && !!(this.app.can && this.app.can('agents.providers.personal')); }
+      personalAllowed() { return this.canManagePersonal && !!(this.app.can && this.app.can('agents.providers.personal')); },
+      // The provider endpoints are refused for roles that cannot administer them
+      // (and for the demo session as a whole). Asking anyway only produced 403s.
+      providerRequestAllowed() {
+        if (!this.app || !this.app.authenticated || this.app.demoMode === true) return false;
+        const can = typeof this.app.can === 'function' ? this.app.can : null;
+        return !!(can && (can(ADMIN_PERMISSION) || can('agents.providers.personal')));
+      }
     },
     watch: {
-      'app.activeUserId': { flush: 'sync', handler() { this.resetProviders(); if (this.app.authenticated) void this.loadProviders(); } },
-      'app.authenticated': { flush: 'sync', handler(value) { this.resetProviders(); if (value) void this.loadProviders(); } }
+      'app.activeUserId': { flush: 'sync', handler() { this.resetProviders(); if (this.providerRequestAllowed) void this.loadProviders(); } },
+      'app.authenticated': { flush: 'sync', handler() { this.resetProviders(); if (this.providerRequestAllowed) void this.loadProviders(); } }
     },
-    created() { if (this.app.authenticated) void this.loadProviders(); },
+    created() { if (this.providerRequestAllowed) void this.loadProviders(); },
     beforeUnmount() { this.disposed = true; this.resetProviders(); },
     methods: {
       current(epoch) { return epoch === this.epoch && !this.disposed && !!this.app.authenticated; },
@@ -2428,6 +2521,7 @@
         return !!provider && (provider.scope === 'global' ? this.globalAllowed : provider.scope === 'personal' && this.personalAllowed);
       },
       async loadProviders() {
+        if (!this.providerRequestAllowed) { this.loading = false; return false; }
         const epoch = ++this.epoch;
         if (this.controller) this.controller.abort();
         const controller = new AbortController();
@@ -2443,6 +2537,9 @@
             models: Array.isArray(item.models) ? item.models.map(model => text(model)) : [],
             modelSelection: item.modelSelection === 'manual' ? 'manual' : 'auto',
             discoveredCount: Array.isArray(item.discoveredModels) ? item.discoveredModels.length : 0,
+            discovered: Array.isArray(item.discoveredModels)
+              ? item.discoveredModels.filter(model => model && text(model.id)).map(model => ({ id: text(model.id) }))
+              : [],
             capabilities: normalizeCapabilities(item.modelCapabilities),
             discovery: item.discovery && typeof item.discovery === 'object' ? { code: text(item.discovery.code), count: Number(item.discovery.count) || 0 } : { code: '', count: 0 },
             credentialConfigured: item.credentialConfigured === true, credentialStatus: text(item.credentialStatus),
@@ -2453,7 +2550,7 @@
           this.credentialStorageAvailable = payload.credentialStorageAvailable === true;
           return true;
         } catch (error) {
-          if (this.current(epoch) && error.name !== 'AbortError') this.error = error.serverMessage || error.message || tr('ui.agents.provider_load_failed');
+          if (this.current(epoch) && error.name !== 'AbortError') this.error = tr('ui.agents.provider_load_failed');
           return false;
         } finally {
           if (this.current(epoch)) { this.loading = false; this.controller = null; }
@@ -2461,7 +2558,7 @@
       },
       newProvider(scope) {
         if (this.busy || (scope === 'global' ? !this.globalAllowed : scope !== 'personal' || !this.personalAllowed)) return false;
-        this.draft = { id: '', name: '', scope, baseUrl: '', modelSelection: 'auto', modelsText: '', marks: {}, apiKey: '', enabled: true };
+        this.draft = { id: '', name: '', scope, baseUrl: '', modelSelection: 'auto', modelsText: '', models: [], discovered: [], marks: {}, apiKey: '', enabled: true };
         this.error = '';
         this.notice = '';
         return true;
@@ -2473,7 +2570,7 @@
           const capability = provider.capabilities[model];
           if (capability.source === 'owner') marks[model] = { image: capability.image, file: capability.file };
         });
-        this.draft = { id: provider.id, name: provider.name, scope: provider.scope, baseUrl: provider.baseUrl, modelSelection: provider.modelSelection, modelsText: provider.models.join('\n'), models: provider.models.slice(), marks, capabilities: provider.capabilities, apiKey: '', enabled: provider.enabled };
+        this.draft = { id: provider.id, name: provider.name, scope: provider.scope, baseUrl: provider.baseUrl, modelSelection: provider.modelSelection, modelsText: provider.models.join('\n'), models: provider.models.slice(), discovered: (provider.discovered || []).slice(), marks, capabilities: provider.capabilities, apiKey: '', enabled: provider.enabled };
         this.error = '';
         this.notice = '';
         return true;
@@ -2493,6 +2590,23 @@
       },
       unknownCapabilityModels(provider) {
         return provider.models.filter(id => !provider.capabilities[id] || (provider.capabilities[id].image === null && provider.capabilities[id].file === null));
+      },
+      providerModelChecked(id) {
+        const draft = this.draft;
+        if (!draft) return false;
+        return draft.modelsText.split(/\r?\n/).map(model => model.trim()).indexOf(id) !== -1;
+      },
+      // A discovered id is chosen with a checkbox; the free text stays as the
+      // advanced escape hatch and is always the value that saves.
+      toggleProviderModel(id, checked) {
+        const draft = this.draft;
+        if (!draft || !id) return;
+        const chosen = draft.modelsText.split(/\r?\n/).map(model => model.trim()).filter(Boolean);
+        const index = chosen.indexOf(id);
+        if (checked && index === -1) chosen.push(id);
+        if (!checked && index !== -1) chosen.splice(index, 1);
+        draft.modelsText = chosen.join('\n');
+        draft.models = chosen.slice();
       },
       capabilityValue(model, field) {
         const draft = this.draft;
@@ -2552,7 +2666,7 @@
           return true;
         } catch (error) {
           if (this.current(epoch) && error.name !== 'AbortError') {
-            this.error = error.serverMessage || error.message || tr('ui.agents.provider_save_failed');
+            this.error = requestErrorText(error, 'ui.agents.provider_save_failed');
             if (this.draft) this.draft.apiKey = '';
           }
           return false;
@@ -2578,7 +2692,7 @@
           this.$emit('changed');
           return true;
         } catch (error) {
-          if (this.current(epoch) && error.name !== 'AbortError') this.error = error.serverMessage || error.message || tr('ui.agents.provider_delete_failed');
+          if (this.current(epoch) && error.name !== 'AbortError') this.error = requestErrorText(error, 'ui.agents.provider_delete_failed');
           return false;
         } finally {
           if (this.current(epoch)) { this.busy = false; this.controller = null; }
@@ -2595,21 +2709,21 @@
           </div>
         </header>
         <p v-if="loading" class="agent-note" role="status">{{ $t('ui.agents.providers_loading') }}</p>
+        <p v-if="!providerRequestAllowed" class="agent-note">{{ $t('ui.agents.providers_permission_note') }}</p>
         <p v-if="error" id="provider-error" class="agent-note agent-note--error" role="alert">{{ error }}</p>
         <button v-if="error && !draft" type="button" class="btn btn--ghost btn--small" @click="loadProviders">{{ $t('ui.agents.providers_reload') }}</button>
         <p v-if="notice" class="agent-note" role="status">{{ notice }}</p>
-        <p v-if="!loading && !error && !items.length" class="agent-note">{{ $t('ui.agents.providers_empty') }}</p>
+        <p v-if="providerRequestAllowed && !loading && !error && !items.length" class="agent-note">{{ $t('ui.agents.providers_empty') }}</p>
         <p v-if="!loading && (globalAllowed || personalAllowed) && !credentialStorageAvailable" id="provider-storage-help" class="agent-note">{{ $t('ui.agents.provider_storage_help') }}</p>
         <ul v-if="items.length" class="agent-instance-list">
           <li v-for="provider in items" :key="provider.id" class="agent-instance">
             <div><strong>{{ provider.name }}</strong> <span class="agent-tag">{{ provider.scope === 'global' ? $t('ui.agents.provider_scope_global') : $t('ui.agents.provider_scope_personal') }}</span> <span class="status-pill" :class="provider.enabled ? 'status--ok' : 'status--hold'">{{ provider.enabled ? $t('ui.agents.module_enabled') : $t('ui.agents.module_disabled') }}</span></div>
-            <p class="agent-skill__meta">{{ provider.baseUrl }}</p>
             <p class="agent-skill__meta">{{ $t('ui.agents.provider_models', { list: provider.models.join(', ') || $t('ui.agents.provider_no_models') }) }}</p>
             <p class="agent-skill__meta">{{ discoveryText(provider) }}</p>
             <p v-if="capabilityModels(provider, 'image', true).length" class="agent-skill__meta">{{ $t('ui.agents.provider_accepts_images', { list: capabilityModels(provider, 'image', true).join(', ') }) }}</p>
             <p v-if="capabilityModels(provider, 'file', true).length" class="agent-skill__meta">{{ $t('ui.agents.provider_accepts_pdf', { list: capabilityModels(provider, 'file', true).join(', ') }) }}</p>
             <p v-if="unknownCapabilityModels(provider).length" class="agent-skill__meta">{{ $t('ui.agents.provider_capability_unknown', { list: unknownCapabilityModels(provider).join(', ') }) }}</p>
-            <p class="agent-skill__meta">{{ credentialText(provider) }} · Pydantic AI</p>
+            <p class="agent-skill__meta">{{ credentialText(provider) }}</p>
             <p v-if="checks[provider.id]" class="agent-skill__meta" role="status">{{ checkResultText(provider) }}</p>
             <div v-if="canEditProvider(provider)" class="agent-provider-actions">
               <button :id="'provider-edit-' + provider.id" type="button" class="btn btn--ghost btn--small" :disabled="busy" :aria-label="$t('ui.agents.provider_edit_label', { name: provider.name })" @click="editProvider(provider)">{{ $t('ui.agents.provider_edit') }}</button>
@@ -2623,8 +2737,21 @@
           <h4 class="agent-panel__title">{{ draft.id ? $t('ui.agents.provider_edit_title') : $t('ui.agents.provider_new_title') }} {{ draft.scope === 'global' ? $t('ui.agents.provider_scope_global') : $t('ui.agents.provider_scope_personal') }}</h4>
           <div class="field"><label class="field__label" for="provider-name">{{ $t('ui.agents.provider_name') }}</label><input id="provider-name" v-model="draft.name" class="input-shell" required :disabled="busy" maxlength="160"></div>
           <div class="field"><label class="field__label" for="provider-url">{{ $t('ui.agents.provider_endpoint') }}</label><input id="provider-url" v-model="draft.baseUrl" type="url" class="input-shell" required :disabled="busy" aria-describedby="provider-url-help"><p id="provider-url-help" class="field__hint">{{ draft.scope === 'personal' ? $t('ui.agents.provider_url_help_personal') : $t('ui.agents.provider_url_help_global') }}</p></div>
-          <div class="field"><label class="field__label" for="provider-model-selection">{{ $t('ui.agents.provider_models_label') }}</label><select id="provider-model-selection" class="input-shell" :value="draft.modelSelection" :disabled="busy" aria-describedby="provider-model-selection-help" @change="draft.modelSelection = $event.target.value"><option value="auto">{{ $t('ui.agents.provider_discovery_auto') }}</option><option value="manual">{{ $t('ui.agents.provider_discovery_manual') }}</option></select><p id="provider-model-selection-help" class="field__hint">{{ draft.modelSelection === 'auto' ? $t('ui.agents.provider_discovery_auto_help') : $t('ui.agents.provider_discovery_manual_help') }}</p></div>
-          <div v-if="draft.modelSelection === 'manual'" class="field"><label class="field__label" for="provider-models">{{ $t('ui.agents.provider_models_offered') }}</label><textarea id="provider-models" v-model="draft.modelsText" class="input-shell" rows="3" required :disabled="busy" aria-describedby="provider-models-help"></textarea><p id="provider-models-help" class="field__hint">{{ $t('ui.agents.provider_models_help') }}</p></div>
+          <div v-if="draft.id && draft.modelSelection === 'manual'" class="field">
+            <span class="field__label">{{ $t('ui.agents.provider_models_offered') }}</span>
+            <ul v-if="draft.discovered && draft.discovered.length" class="agent-model-picker">
+              <li v-for="model in draft.discovered" :key="model.id">
+                <label class="agent-checkbox" style="min-height:40px;display:flex;align-items:center;gap:8px"><input type="checkbox" :checked="providerModelChecked(model.id)" :disabled="busy" @change="toggleProviderModel(model.id, $event.target.checked)"> {{ model.id }}</label>
+              </li>
+            </ul>
+            <p v-else class="field__hint">{{ $t('ui.agents.provider_discovery_none') }}</p>
+            <details class="agent-advanced" :open="!(draft.discovered && draft.discovered.length)">
+              <summary style="min-height:40px;display:flex;align-items:center;cursor:pointer">{{ $t('ui.agents.advanced') }}</summary>
+              <label class="field__label" for="provider-models">{{ $t('ui.agents.provider_models_manual') }}</label>
+              <textarea id="provider-models" v-model="draft.modelsText" class="input-shell" rows="3" :disabled="busy" aria-describedby="provider-models-help"></textarea>
+              <p id="provider-models-help" class="field__hint">{{ $t('ui.agents.provider_models_help') }}</p>
+            </details>
+          </div>
           <fieldset v-if="draft.id && draft.models && draft.models.length" class="field"><legend class="field__label">{{ $t('ui.agents.provider_inputs_legend') }}</legend><p class="field__hint">{{ $t('ui.agents.provider_inputs_hint') }}</p>
             <div v-for="(model, index) in draft.models" :key="model" class="agent-provider-actions"><span>{{ model }}</span>
               <label :for="'provider-capability-image-' + index">{{ $t('ui.agents.provider_images') }}</label><select :id="'provider-capability-image-' + index" class="input-shell" :value="capabilityValue(model, 'image')" :disabled="busy" @change="setCapability(model, 'image', $event.target.value)"><option value="">{{ draft.capabilities[model] && draft.capabilities[model].image !== null && draft.capabilities[model].source === 'provider' ? (draft.capabilities[model].image ? $t('ui.agents.provider_yes_provider') : $t('ui.agents.provider_no_provider')) : $t('ui.agents.provider_unknown_option') }}</option><option value="true">{{ $t('ui.agents.provider_yes') }}</option><option value="false">{{ $t('ui.agents.provider_no') }}</option></select>
@@ -2738,7 +2865,7 @@
         const defaults = this.integrations.defaults || {};
         if (!defaults.instanceId) return tr('ui.agents.default_preference');
         const instance = this.adminInstances.find(item => item.id === defaults.instanceId);
-        return (instance ? instance.name : defaults.instanceId) + (defaults.model ? ' · ' + defaults.model : '');
+        return (instance ? instance.name : text(defaults.instanceId).slice(0, 8)) + (defaults.model ? ' · ' + defaults.model : '');
       },
       canManageQuota() {
         if (!(this.app.can && this.app.can(ADMIN_PERMISSION))) return false;
@@ -2773,6 +2900,15 @@
       quotaReportGroupByLabel() {
         if (!this.quotaReport) return '';
         return this.quotaReport.groupBy.map(key => this.quotaDimensionLabel(key)).join(', ');
+      },
+      // The editor offers the models the engine already announced for this
+      // instance; a new instance has none until it is saved and discovered.
+      instanceEditorModels() {
+        const id = text(this.instanceDraft && this.instanceDraft.id);
+        if (!id) return [];
+        const rows = Array.isArray(this.agentEngines) ? this.agentEngines : [];
+        const match = rows.find(row => row && text(row.id) === id);
+        return match && Array.isArray(match.models) ? match.models : [];
       }
     },
     watch: {
@@ -2971,7 +3107,7 @@
           this.quotaPolicy = null;
           this.quotaPolicyError = error && error.status === 403
             ? tr('ui.agents.error_quota_policy_forbidden')
-            : ((error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_policy_load'));
+            : (requestErrorText(error, 'ui.agents.error_quota_policy_load'));
           return false;
         } finally {
           if (this.isCurrentQuotaAdmin(epoch)) this.quotaPolicyLoading = false;
@@ -3029,7 +3165,7 @@
           return true;
         } catch (error) {
           if (!this.isCurrentQuotaMutation(epoch)) return false;
-          this.quotaPolicyError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_policy_save');
+          this.quotaPolicyError = requestErrorText(error, 'ui.agents.error_quota_policy_save');
           return false;
         } finally {
           if (epoch === this.quotaMutationEpoch) this.quotaPolicyBusy = false;
@@ -3056,7 +3192,7 @@
           return true;
         } catch (error) {
           if (!this.isCurrentQuotaMutation(epoch)) return false;
-          this.quotaPolicyError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_timezone_cancel');
+          this.quotaPolicyError = requestErrorText(error, 'ui.agents.error_quota_timezone_cancel');
           return false;
         } finally {
           if (epoch === this.quotaMutationEpoch) this.quotaPolicyBusy = false;
@@ -3118,7 +3254,7 @@
           return true;
         } catch (error) {
           if (!this.isCurrentQuotaMutation(epoch)) return false;
-          this.quotaOverrideError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_override_save');
+          this.quotaOverrideError = requestErrorText(error, 'ui.agents.error_quota_override_save');
           return false;
         } finally {
           if (epoch === this.quotaMutationEpoch) this.quotaOverrideBusy = false;
@@ -3166,7 +3302,7 @@
           return true;
         } catch (error) {
           if (!this.isCurrentQuotaMutation(epoch)) return false;
-          this.quotaOverrideError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_override_remove');
+          this.quotaOverrideError = requestErrorText(error, 'ui.agents.error_quota_override_remove');
           return false;
         } finally {
           if (epoch === this.quotaMutationEpoch) this.quotaOverrideBusy = false;
@@ -3208,7 +3344,7 @@
         } catch (error) {
           if (!this.isCurrentQuotaAdmin(epoch, 'report')) return false;
           this.quotaReport = null;
-          this.quotaReportError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_report_load');
+          this.quotaReportError = requestErrorText(error, 'ui.agents.error_quota_report_load');
           return false;
         } finally {
           if (this.isCurrentQuotaAdmin(epoch, 'report')) this.quotaReportLoading = false;
@@ -3238,7 +3374,7 @@
         } catch (error) {
           if (!this.isCurrentQuotaAdmin(epoch, 'pending')) return false;
           this.quotaPending = null;
-          this.quotaPendingError = (error && (error.serverMessage || error.message)) || tr('ui.agents.error_quota_pending_load');
+          this.quotaPendingError = requestErrorText(error, 'ui.agents.error_quota_pending_load');
           return false;
         } finally {
           if (this.isCurrentQuotaAdmin(epoch, 'pending')) this.quotaPendingLoading = false;
@@ -3340,6 +3476,13 @@
         this.instanceEditing = true;
         this.instanceError = '';
         this.instanceDraft = this.blankInstance();
+      },
+      identityName(id) {
+        const value = text(id);
+        if (!value) return '';
+        const identity = this.identities.find(item => item && item.id === value);
+        const label = identity ? (text(identity.name) || text(identity.username)) : '';
+        return label || value.slice(0, 8);
       },
       editInstance(instance) {
         if (!instance || instance.engine === 'pydantic') return;
@@ -3713,13 +3856,12 @@
             <ul v-else class="agent-instance-list">
               <li v-for="instance in adminInstances" :key="instance.id" class="agent-instance">
                 <div>
-                  <strong>{{ instance.name }}</strong>
-                  <span class="agent-tag">{{ engineLabel(instance.engine) }}</span>
+                  <strong>{{ agentInstanceLabel(instance) }}</strong>
                   <span class="status-pill" :class="instance.enabled === false ? 'status--hold' : 'status--ok'">{{ instance.enabled === false ? $t('ui.agents.instance_disabled_state') : $t('ui.agents.instance_enabled_state') }}</span>
                 </div>
                 <p class="agent-skill__meta">{{ instance.baseUrl || $t('ui.agents.instance_internal') }}</p>
-                <p class="agent-skill__meta">{{ $t('ui.agents.instance_profile_secret', { profile: instance.profile || $t('ui.agents.instance_no_profile'), secret: instance.secretConfigured ? $t('ui.agents.instance_secret_configured') : (instance.secretRef || $t('ui.agents.instance_secret_no_reference')) }) }}</p>
-                <p v-if="instance.integrationIdentityId" class="agent-skill__meta mono">{{ $t('ui.agents.instance_identity', { id: instance.integrationIdentityId }) }}</p>
+                <p class="agent-skill__meta">{{ $t('ui.agents.instance_profile_secret', { profile: instance.profile || $t('ui.agents.instance_no_profile'), secret: instance.secretConfigured ? $t('ui.agents.instance_secret_configured') : $t('ui.agents.instance_secret_no_reference') }) }}</p>
+                <p v-if="instance.integrationIdentityId" class="agent-skill__meta">{{ $t('ui.agents.instance_identity', { id: identityName(instance.integrationIdentityId) }) }}</p>
                 <p class="agent-skill__meta">{{ $t('ui.agents.instance_engine_quota', { mode: quotaEngineStatus(instance).modeLabel, enforcement: quotaEngineStatus(instance).enforcementLabel }) }}<template v-if="quotaEngineStatus(instance).directException">{{ $t('ui.agents.instance_direct_exception') }}</template></p>
                 <p class="agent-skill__meta">{{ $t('ui.agents.instance_reason', { reason: quotaEngineStatus(instance).reason || $t('ui.agents.instance_reason_unknown') }) }}</p>
                 <p v-if="quotaEngineStatus(instance).strict" class="agent-skill__meta">{{ $t('ui.agents.instance_strict_note') }}</p>
@@ -3729,7 +3871,7 @@
                 </div>
               </li>
             </ul>
-            <agent-instance-editor v-if="instanceEditing" :app="app" :draft="instanceDraft" :identities="identities" :busy="instanceBusy" :error="instanceError" :can-manage-quota="canManageQuota" @save="saveInstance" @cancel="cancelInstanceEdit"></agent-instance-editor>
+            <agent-instance-editor v-if="instanceEditing" :app="app" :draft="instanceDraft" :identities="identities" :models="instanceEditorModels" :busy="instanceBusy" :error="instanceError" :can-manage-quota="canManageQuota" @save="saveInstance" @cancel="cancelInstanceEdit"></agent-instance-editor>
           </section>
 
           <div class="agent-panel__actions">

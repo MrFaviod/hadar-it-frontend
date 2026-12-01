@@ -63,7 +63,7 @@ test('timeline entries are rendered from the catalog and the alert states, not f
   assert.doesNotMatch(SOURCE, /\(event\.fromState \|\| '—'\)/, 'raw state ids must not be concatenated');
   assert.match(SOURCE, /\$t\('ui\.monitoring\.error\.record_missing'\)/, 'the missing notice resolves its copy when it renders');
   assert.match(SOURCE, /this\.alertStateMeta\(event\.fromState\)/, 'component methods are reached through this, never as free identifiers');
-  assert.match(SOURCE, /this\.alertStateMeta\(this\.alert\.state\)/);
+  assert.match(SOURCE, /stateLabel\(\) \{\s*return alertStateDisplay\(this\.alert\)/, 'the alert header shares the one lifecycle word the lists print');
   assert.doesNotMatch(SOURCE, /: alertStateMeta\(/, 'a bare helper call would throw while rendering');
 });
 
@@ -167,8 +167,10 @@ test('the device page withholds a thumbnail that cannot be read', () => {
 test('server category ids print as readable labels, never as slugs in the head', () => {
   assert.match(SOURCE, /function fallbackLabel\(id\)/);
   assert.match(SOURCE, /fallbackLabel\(key\) \|\| '—'/);
-  assert.match(SOURCE, /\{\{ categoryName\(asset\.category\) \|\| \$t\('ui\.monitoring\.device\.no_category'\) \}\}/,
-    'the device head resolves its category id through the catalog');
+  assert.match(SOURCE, /\{\{ deviceMeta\(\) \}\}/,
+    'the device head resolves its category id through the catalog and never prints the identifier');
+  assert.match(SOURCE, /deviceMeta\(\) \{[\s\S]*?this\.categoryName\(asset\.category\)/,
+    'the head meta is assembled from the catalog label');
 });
 
 test('a long inbox id or name wraps inside its card instead of past the edge', () => {

@@ -295,10 +295,19 @@ def path_of(url: str) -> str:
     return url[index:] if index >= 0 else url
 
 
+def expand_types(page) -> None:
+    """The types block ships collapsed by design; open it so its columns are measured."""
+    if page.evaluate("() => !!document.querySelector('.maint-config-table--types')"):
+        return
+    page.evaluate("() => { const b = document.querySelector('[data-maint-types-toggle]'); if (b) b.click(); }")
+    v.settle(page)
+
+
 def check_cell(page, locale: str, theme: str, width: int) -> str:
     label = f"mantenimiento {locale} {width} {theme}"
     page.evaluate("() => window.scrollTo(0, 0)")
     v.settle(page)
+    expand_types(page)
     data = page.evaluate(MEASURE)
     MEASURED[f"{locale}-{width}-{theme}"] = data
 
@@ -456,13 +465,12 @@ def check_cell(page, locale: str, theme: str, width: int) -> str:
     # than treated as a missing label.
     texts = {row["key"]: row["text"] for row in data["cells"]}
     expected = {
-        "templates.head[0]": CATALOG[locale]["ui.maintenance.settings.col_template"],
-        "templates.head[1]": CATALOG[locale]["ui.maintenance.field.category"],
+        "templates.head[0]": CATALOG[locale]["ui.maintenance.field.category"],
+        "templates.head[1]": CATALOG[locale]["ui.maintenance.settings.col_tasks"],
         "templates.head[2]": CATALOG[locale]["ui.maintenance.settings.col_interval"],
         "templates.head[3]": CATALOG[locale]["ui.maintenance.settings.col_state"],
         "types.head[0]": CATALOG[locale]["ui.maintenance.field.type"],
-        "types.head[1]": CATALOG[locale]["ui.maintenance.settings.col_usage"],
-        "types.head[2]": CATALOG[locale]["ui.maintenance.settings.col_effect"],
+        "types.head[1]": CATALOG[locale]["ui.maintenance.settings.col_effect"],
     }
     checked_labels = 0
     hidden_labels = 0
@@ -479,12 +487,15 @@ def check_cell(page, locale: str, theme: str, width: int) -> str:
 
     # The prefs form is the only form rendered in the READ state; its label
     # strings must also match the stored catalog.
-    pref_labels = [CATALOG[locale]["ui.maintenance.settings.initial_view"],
-                   CATALOG[locale]["ui.maintenance.settings.show_completed"]]
+    pref_labels = [CATALOG[locale]["ui.maintenance.settings.initial_view"]]
     body = v.body_text(page)
     for needle in pref_labels:
         v.require(needle in body, f"{label}: stored preference label missing {needle!r}")
         checked_labels += 1
+    v.require(CATALOG[locale]["ui.maintenance.settings.show_completed"] not in body,
+              f"{label}: the 'show completed' switch has no effect and must not be offered")
+    v.require(page.evaluate("() => !!document.querySelector('#maint-prefs-title select')"),
+              f"{label}: initial view is not a select")
 
     category = next((row for row in data["cells"] if row["key"] == "templates.head[1]"), None)
     interval = next((row for row in data["cells"] if row["key"] == "templates.head[2]"), None)
@@ -508,6 +519,7 @@ def crop_pass(page, shots: Path) -> None:
         v.set_locale(page, locale)
         v.set_theme(page, theme)
         v.settle(page)
+        expand_types(page)
         data = page.evaluate(MEASURE)
         source = shots / f"config-mantenimiento-{locale}-{width}-{theme}.png"
         if not source.exists():

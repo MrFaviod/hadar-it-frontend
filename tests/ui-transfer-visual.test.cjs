@@ -263,8 +263,8 @@ test('the format step states the server contract once, not per editable control'
   // server applies them on its own contradicted them.
   assert.doesNotMatch(text, /El servidor aplica el separador, los encabezados, el BOM y las columnas vacías/);
   // The factual constraints stay: one CSV file, Excel unavailable.
-  assert.match(text, /No disponible: el servidor solo entrega CSV\./);
-  assert.match(text, /El servidor aplica el separador elegido\./);
+  assert.match(text, /No disponible: solo se entrega CSV\./);
+  assert.match(text, /Un archivo CSV con las opciones que elijas aquí\./);
 });
 
 

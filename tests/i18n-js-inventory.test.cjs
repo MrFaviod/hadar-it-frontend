@@ -31,7 +31,7 @@ test('inventory adapter copy follows the active locale', async () => {
       s.app.inventoryConfigUnavailable();
       assert.equal(
         s.app.inventoryConfigError,
-        'La configuración del inventario no está disponible en el servidor. Reintenta cuando la conexión se restablezca.'
+        'No se pudo cargar la configuración del inventario. Reintenta.'
       );
       assert.equal(s.app.lastToast, s.app.inventoryConfigError);
       s.app.inventoryConfigError = '';
@@ -49,7 +49,7 @@ test('inventory adapter copy follows the active locale', async () => {
       s.app.inventoryConfigUnavailable();
       assert.equal(
         s.app.inventoryConfigError,
-        'The inventory configuration is not available on the server. Retry when the connection is restored.'
+        'The inventory configuration could not be loaded. Retry.'
       );
       assert.equal(s.app.lastToast, s.app.inventoryConfigError);
       s.app.inventoryConfigError = '';
@@ -103,7 +103,7 @@ test('an already loaded asset history follows the active locale', async () => {
     await inLocale(s, 'es', async () => {
       assert.equal(await s.app.loadInventoryHistory('asset-1'), true);
     });
-    assert.equal(calls[0].url, '/api/v1/assets/asset-1/history?limit=50&offset=0');
+    assert.equal(calls.find((call) => !call.url.includes('/i18n/')).url, '/api/v1/assets/asset-1/history?limit=50&offset=0');
 
     const [created, unknown] = s.app.inventoryHistory.items;
     // The semantic key is additive; the load-time title string is unchanged.

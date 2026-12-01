@@ -108,14 +108,17 @@ test('alert severities keep the tones the stylesheet defines for the dots', () =
 
 test('an alert whose asset is outside the filtered rows still reads as one sentence', () => {
   const widget = context('es').AssetDashboardViews.DashboardWidget.methods;
-  const withoutAsset = widget.alertContext.call({ assetName: () => '' },
+  const t = translate(CATALOGS.es);
+  const withoutAsset = widget.alertContext.call({ assetName: () => '', alertClock: () => '' },
     { acknowledgedAt: '2026-11-01T10:00:00Z' });
-  assert.equal(withoutAsset, 'Reconocida · problema activo');
+  // Una alerta reconocida sigue activa: la línea de contexto dice solo "Vista",
+  // el estado no se repite aquí (la clave vive en el catálogo de la lane r5).
+  assert.equal(withoutAsset, t('ui.dashboard.alert_seen'));
   assert.ok(!withoutAsset.startsWith('·'), withoutAsset);
-  const pending = widget.alertContext.call({ assetName: () => '' }, { acknowledgedAt: '' });
-  assert.equal(pending, 'Pendiente de atención');
-  const withAsset = widget.alertContext.call({ assetName: () => 'Equipo Z' }, { acknowledgedAt: '' });
-  assert.equal(withAsset, 'Equipo Z · Pendiente de atención');
+  const pending = widget.alertContext.call({ assetName: () => '', alertClock: () => '' }, { acknowledgedAt: '' });
+  assert.equal(pending, t('ui.dashboard.alert_unseen'));
+  const withAsset = widget.alertContext.call({ assetName: () => 'Equipo Z', alertClock: () => '' }, { acknowledgedAt: '' });
+  assert.equal(withAsset, 'Equipo Z · ' + t('ui.dashboard.alert_unseen'));
 });
 
 test('the tools form ties a rejected URL to the address field', () => {

@@ -39,6 +39,15 @@
 
 /* ------------------------------------------------------------------ kpis */
 
+.maint-alert {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.maint-alert .text-button {
+  margin-left: auto;
+}
+
 .maint-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -411,6 +420,25 @@
 .maint-row__meta .mono {
   font-size: 0.74rem;
   letter-spacing: 0.02em;
+}
+
+/* The plan state is a fixed column: "POSPUESTO" is wider than "ACTIVO" and
+ * used to push the plan detail to a different x on that one row. Below 1100px
+ * the row stacks and the badge owns its own line, so the width would only
+ * make the mobile card taller. */
+@media (min-width: 1101px) {
+  .maint-row__meta .maint-badge {
+    min-width: 5.5rem;
+    justify-content: center;
+  }
+}
+
+/* Three bare spans read as one run-on sentence; a dot separates the technician,
+   the intervention date and the state without adding a fourth label. */
+.maint-row--intervention .maint-row__meta > span + span::before {
+  content: '·';
+  margin-right: 2px;
+  color: var(--slate-300);
 }
 
 .maint-row__plan,
@@ -1266,7 +1294,10 @@
 
 .maint-plan__summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* The maintenance panel lives in the asset detail rail (~430 px), so four
+     columns left 98 px per cell and every hint wrapped to three lines. Two
+     columns keep label, value and hint on one line each. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   padding: 14px;
   background: var(--slate-050);
@@ -1469,12 +1500,14 @@
 .maint-config-table__row {
   display: grid;
   /* One track per real child: name, category, interval, state, actions. The
-     category keeps a floor wide enough for its longest stored label and the
-     actions keep the space their three buttons need. */
-  grid-template-columns: minmax(0, 1.6fr) minmax(96px, 1fr) 110px 80px 190px;
-  gap: 12px;
+     settings column leaves this card about 590 px at 1280, so every fixed
+     track keeps its content whole and the name absorbs the rest; the actions
+     ask for the width their three buttons really need instead of being
+     clipped by the card's overflow. */
+  grid-template-columns: minmax(120px, 1.4fr) 70px 84px 64px 170px;
+  gap: 10px;
   align-items: center;
-  padding: 10px 14px;
+  padding: 10px 12px;
 }
 
 .maint-config-table--types .maint-config-table__head,
@@ -1962,6 +1995,26 @@
     gap: 14px;
   }
 
+  /* The metadata wraps at this width; a separator left at the start of the
+     next line reads as a stray bullet, so the gap alone separates the pieces. */
+  .maint-row--intervention .maint-row__meta > span + span::before {
+    content: none;
+  }
+
+  .maint-row--intervention .maint-row__meta {
+    gap: 4px 8px;
+  }
+
+  /* One preference field on a two-column grid leaves the select too narrow to
+     read its own value. */
+  .maint-settings-block .form-grid--two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .maint-config-table__cell--actions .text-button {
+    min-height: 44px;
+  }
+
   .maint-head__actions {
     width: 100%;
   }
@@ -1985,7 +2038,9 @@
   }
 
   .maint-kpi__label {
-    font-size: 0.64rem;
+    font-size: 0.6rem;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
   }
 
   .maint-toolbar__row {
@@ -1998,6 +2053,17 @@
   .maint-search {
     min-width: 0;
     width: 100%;
+  }
+
+  /* The row turns into a column, so the search's `flex-basis` would become a
+     height; keep it content-sized and give every control a real touch target. */
+  .maint-search {
+    flex: 0 0 auto;
+  }
+
+  .maint-toolbar .search-field,
+  .maint-toolbar .maint-filter select {
+    min-height: 44px;
   }
 
   .maint-toolbar__row--meta {

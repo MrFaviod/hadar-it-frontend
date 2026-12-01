@@ -79,8 +79,10 @@ def reach_configuration(page):
     if page.query_selector('[data-setup-panel="ai"]') is not None:
         if AI_FIXTURE_URL and page.query_selector('[data-setup-ai="form"]') is not None:
             page.fill('#setup-ai-base-url', AI_FIXTURE_URL)
-            page.fill('#setup-ai-model', 'fixture-model')
             page.fill('#setup-ai-api-key', 'fixture-key')
+            page.click('#setup-ai-discover')
+            wait(page, '#setup-ai-model:not([disabled])', timeout=60000)
+            page.select_option('#setup-ai-model', 'fixture-model')
             page.click('#setup-ai-verify')
             wait(page, '[data-setup-ai="configured"]', timeout=60000)
             page.click('#setup-ai-continue')
@@ -90,18 +92,15 @@ def reach_configuration(page):
             page.click('#setup-ai-continue')
 
     if page.query_selector('[data-setup-panel="storage"]') is not None:
-        if not DATABASE_URL:
-            print('SETUP_DATABASE_URL is required to reach configuration', file=sys.stderr)
-            raise SystemExit(2)
-        if DATABASE_URL.startswith('sqlite'):
-            page.check('#setup-storage-engine-sqlite')
+        if page.query_selector('#setup-storage-prepare') is not None:
+            page.click('#setup-storage-prepare')
         else:
-            page.check('#setup-storage-engine-postgres')
-        page.fill('#setup-storage-url', DATABASE_URL)
-        page.click('#setup-storage-check')
-        wait(page, '[data-setup-storage-probe]')
-        page.click('#setup-storage-apply')
-        wait(page, '[data-setup-panel="owner"]', timeout=60000)
+            if not DATABASE_URL:
+                print('SETUP_DATABASE_URL is required to reach configuration', file=sys.stderr)
+                raise SystemExit(2)
+            page.fill('#setup-storage-url', DATABASE_URL)
+            page.click('#setup-storage-apply')
+        wait(page, '[data-setup-panel="owner"]', timeout=120000)
 
     if page.query_selector('[data-setup-panel="owner"]') is not None:
         page.fill('#setup-owner-username', OWNER_USERNAME)
@@ -226,20 +225,20 @@ def main():
         page.wait_for_selector('[data-setup-panel="verify"], [data-setup-config="blocked"]', timeout=60000)
         if page.query_selector('[data-setup-panel="verify"]') is not None:
             wait(page, '[data-setup-verify="checklist"]')
-            mode = text_of(page, '[data-setup-verify-mode]')
-            if mode == '':
-                fail('the checklist does not state its mode')
             items = page.query_selector_all('[data-setup-verify-item]')
             if not items:
                 fail('the checklist has no items')
             pending = [item for item in items
                        if item.get_attribute('data-setup-verify-status') == 'pending']
             for item in items:
-                evidence = item.query_selector('[data-setup-verify-evidence]')
-                hint = item.query_selector('[data-setup-verify="no-evidence"]')
-                if evidence is None and hint is None:
-                    fail('an item reports no evidence and no explanation: '
+                status = item.get_attribute('data-setup-verify-status')
+                label = (item.inner_text() or '').strip()
+                if item.query_selector('h3') is None or label == '':
+                    fail('a checklist item has no name: '
                          + repr(item.get_attribute('data-setup-verify-item')))
+                if status not in ('passed', 'failed', 'pending', 'postponed', 'risk',
+                                  'declared', 'unavailable', 'not_required'):
+                    fail('a checklist item reports an unknown status: ' + repr(status))
             if pending:
                 print('NOTE verification kept %s pending item(s); postpone them or finish them'
                       % len(pending))

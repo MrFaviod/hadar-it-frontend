@@ -50,10 +50,10 @@ test('postponed and risk are never shown as a pass', () => {
   assert.notEqual(chipFor(section({ section: 'operational', status: 'risk' }), options), 'passed');
 });
 
-test('a deferred AI step keeps the agent section pending', () => {
+test('a deferred AI step marks the agent section postponed', () => {
   const { chipFor } = load();
   const agent = section({ section: 'agent', status: 'passed' });
-  assert.equal(chipFor(agent, { aiDeferred: true }), 'pending');
+  assert.equal(chipFor(agent, { aiDeferred: true }), 'postponed');
   assert.equal(chipFor(agent, { aiDeferred: false }), 'passed');
 });
 
@@ -73,21 +73,6 @@ test('every section links to the settings route that owns it', () => {
     monitoring: '#/configuracion/supervision',
     operational: '#/configuracion/sistema',
   });
-});
-
-test('the live value is flattened for display and arrays print their ids', () => {
-  const { currentRows } = load();
-  assert.deepEqual(
-    currentRows(section({
-      section: 'appearance',
-      current: { preset: 'blue', previous: null, builtinIds: ['generic', 'forest'] },
-    })),
-    [
-      { field: 'preset', value: 'blue' },
-      { field: 'builtinIds', value: 'generic, forest' },
-    ],
-  );
-  assert.deepEqual(currentRows(section({ current: null })), []);
 });
 
 test('only the appearance section publishes closed choices', () => {
@@ -143,25 +128,13 @@ test('an accepted risk is recorded, reported as a risk and does not block', () =
   assert.deepEqual(outcome.missing, []);
 });
 
-test('only appearance presets become assistant suggestions, never the current one', () => {
-  const { suggestionsFor } = load();
-  const sections = [
-    section({ section: 'appearance', current: { preset: 'generic', builtinIds: ['generic', 'forest', 'blue'] } }),
-    section({ section: 'notifications', current: { kind: 'smtp' } }),
-    section({ section: 'operational', current: { origin: 'https://itsm.example' } }),
+test('the verification list leaves out items that ask for nothing', () => {
+  const { listedItems } = load();
+  const items = [
+    item('a', { status: 'passed' }),
+    item('b', { status: 'not_required' }),
+    item('c', { status: 'unavailable' }),
+    item('d', { status: 'postponed' }),
   ];
-  const suggestions = suggestionsFor('Para una sala oscura conviene forest; no uses prod.', sections);
-  assert.deepEqual(suggestions, [{ section: 'appearance', value: 'forest' }]);
-
-  assert.deepEqual(suggestionsFor(null, sections), []);
-  assert.deepEqual(suggestionsFor('habla de otra cosa', sections), []);
-});
-
-test('a suggestion never repeats the current preset', () => {
-  const { suggestionsFor } = load();
-  const sections = [
-    section({ section: 'appearance', current: { preset: 'generic', builtinIds: ['generic', 'forest', 'blue'] } }),
-  ];
-  assert.deepEqual(suggestionsFor('generic frente a forest', sections), [{ section: 'appearance', value: 'forest' }]);
-  assert.deepEqual(suggestionsFor('sólo generic', sections), []);
+  assert.deepEqual(listedItems(items).map((entry) => entry.id), ['a', 'd']);
 });

@@ -251,6 +251,8 @@ test('a save that resolves after the session ended reports cancellation and touc
   panel.instance.startEdit();
 
   const saving = panel.instance.saveEditor({ provider: 'Late', purchase: '2026-01-02', until: '2028-01-02', months: 0, mode: 'date', note: '', receiptId: '' });
+  // The four-in-flight budget defers the dispatch one turn.
+  await new Promise((done) => setImmediate(done));
   app.clearPhase6State();
   release();
   assert.equal(await saving, false, 'the late save cannot report success');
@@ -303,7 +305,7 @@ test('the settings section keeps the site, category and retired filters transien
   const put = calls.find((call) => call.init.method === 'PUT');
   assert.deepEqual(JSON.parse(put.body), { expiringDays: view.instance.days }, 'view filters are never persisted');
   assert.equal(writes(), 0);
-  assert.match(view.instance.filterNote, /esta sesión/i, 'the view-only scope is disclosed');
+  assert.equal(view.instance.filterNote, '', 'the retired filter note is out of the view');
   view.unmount();
 });
 
@@ -314,6 +316,7 @@ test('the center pages the server list and joins only the loaded inventory', asy
   const rows = [item({ assetId: ASSET_ID }), item({ assetId: OTHER_ID, supplier: 'Dell', coverage: 'expired' })];
   const calls = stubFetch(c, (call, count) => {
     if (call.url.indexOf('/attachments') !== -1) return response({ items: [], hasMore: false });
+    if (call.url.indexOf('/assets/') !== -1) return response({ id: OTHER_ID, name: 'Dell OptiPlex', quickCode: 'PC-2' });
     if (call.url.indexOf('offset=0') !== -1) return response({ items: rows, hasMore: true, offset: 0 });
     return response({ items: [], hasMore: false, offset: 2 });
   });
@@ -322,7 +325,10 @@ test('the center pages the server list and joins only the loaded inventory', asy
 
   assert.deepEqual(view.instance.rows.map((row) => row.assetId), [ASSET_ID, OTHER_ID]);
   assert.equal(view.instance.assetOf(rows[0]).name, 'Notebook HP', 'the loaded inventory names the row');
-  assert.equal(view.instance.assetLabel(rows[1]), OTHER_ID, 'an inventory record outside the loaded page falls back to the UUID');
+  assert.notEqual(view.instance.assetLabel(rows[1]), OTHER_ID, 'an asset outside the loaded page never falls back to its UUID');
+  assert.match(view.instance.date('2026-11-30'), /30\/11\/2026|11\/30\/2026/, 'a date-only value keeps its own day');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(view.instance.assetOf(rows[1]).name, 'Dell OptiPlex', 'the asset endpoint names the row');
   assert.deepEqual(JSON.parse(JSON.stringify(view.instance.counts)), { all: 2, current: 1, expiring: 0, expired: 1, unknown: 0 }, 'counts describe the loaded rows');
 
   await view.instance.loadMore();
@@ -365,7 +371,9 @@ test('the center filters coverage through the server and states what is loaded',
   await view.instance.reload();
   await view.instance.setCoverage('expiring');
   assert.ok(calls.some((call) => call.url === '/api/v1/warranties?coverage=expiring&offset=0&limit=50'));
-  assert.match(view.instance.loadedNote, /cargad/i);
+  assert.match(view.instance.t('ui.warranty.results', { shown: 1, total: 1 }), /1 de 1/);
+  assert.equal(view.instance.t('ui.warranty.results', { shown: 1, total: 1 }), '1 de 1',
+    'the counter states how many rows the filter returned');
   assert.equal(view.instance.state.items.length, 1);
   view.unmount();
 });

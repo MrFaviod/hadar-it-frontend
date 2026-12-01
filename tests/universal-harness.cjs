@@ -16,7 +16,7 @@ function setup(entry='index.html'){
  const readCatalog=name=>{try{return JSON.parse(fs.readFileSync('assets/i18n/'+name+'.json','utf8'));}catch(_){return null;}};
  c.__ITSM_I18N_CATALOGS__={catalogs:{es:readCatalog('es'),en:readCatalog('en')},context:readCatalog('context')||{}};
  const decode=s=>s.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,(_,e)=>({amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:'\u00a0'}[e]||String.fromCodePoint(e[1].toLowerCase()==='x'?parseInt(e.slice(2),16):Number(e.slice(1)))));
- c.document=Object.setPrototypeOf({contains(){return true;},createElement(){return {children:[],set innerHTML(v){this.textContent=decode(v);this.children=[{getAttribute:()=>decode((v.match(/foo="([\s\S]*)"/)||[])[1]||'')}];}};},title:'',documentElement:{attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name];}}},c.Document.prototype);
+ c.document=Object.setPrototypeOf({contains(){return true;},createElement(){return {children:[],getContext(){return {};},set innerHTML(v){this.textContent=decode(v);this.children=[{getAttribute:()=>decode((v.match(/foo="([\s\S]*)"/)||[])[1]||'')}];}};},title:'',documentElement:{attributes:{},setAttribute(name,value){this.attributes[name]=value;},getAttribute(name){return this.attributes[name];}}},c.Document.prototype);
  const html=fs.readFileSync(entry,'utf8');
  for(const [,src] of html.matchAll(/<script src="([^"]+)"/g)){
   if((src.includes('/vendor/')&&!/report-qrcode|vue-i18n/.test(src))||/theme|sidebar|app\.js/.test(src))continue;
@@ -27,6 +27,9 @@ function setup(entry='index.html'){
  // locale as builtin-only so identity envelopes never add global traffic to a
  // suite's recorded requests.
  if(c.ItsmI18n&&c.ItsmI18n.primeBundle)c.ItsmI18n.primeBundle('es');
+// These suites exercise the Spanish source first; the display default is a
+// product concern, so the fixture pins its locale explicitly.
+if(c.ItsmI18n&&c.ItsmI18n.applySession)c.ItsmI18n.applySession({installation:{defaultLocale:'es'}});
  const Vue=c.Vue;c.Vue={...Vue,createApp(o){c.options=o;return {mount(){}};}};vm.runInContext(fs.readFileSync('assets/js/app.js','utf8'),c);c.Vue=Vue;
  // The real root mixins (access data/computed and the integrated lifecycle
  // slice) are merged the way Vue merges them: mixin data/methods/computed are

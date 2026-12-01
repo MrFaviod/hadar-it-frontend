@@ -53,6 +53,9 @@ test('an old collection response cannot be treated as a newly selected category'
   stubFetch(c, () => new Promise(done => { resolve = done; }));
   app.inventoryFilters.category = 'servidores';
   const pending = app.loadInventory();
+  // The page queues its requests behind the four-in-flight budget, so the
+  // dispatch lands one turn after the call: let it reach fetch before mutating.
+  await new Promise((done) => setImmediate(done));
   app.inventoryFilters.category = 'virtualizacion';
   resolve(json({ items: [dto({ name: 'servidores' })], total: 1, limit: 25, offset: 0 }));
   await pending;

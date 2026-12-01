@@ -280,7 +280,9 @@
     }
   ];
 
-  const PREFS = { rangeDays: 30, showCompleted: false, defaultAssigneeId: '', defaultView: 'agenda' };
+  // Only what the section actually reads: the view it opens on. Dead switches
+  // such as "show completed" used to live here without any view reading them.
+  const PREFS = { defaultView: 'agenda' };
 
   const PRIORITIES = [
     { id: 'critical', get label() { return label('ui.maintenance.priority.critical'); }, tone: 'down', weight: 4 },

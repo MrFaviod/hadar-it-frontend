@@ -33,6 +33,12 @@ class FakeMap {
   resize() { this.resizes += 1; }
   getZoom() { return this.zoom; }
   getCenter() { return this.center; }
+  getBounds() {
+    const center = this.center;
+    return {
+      contains: (point) => Math.abs(point[0] - center.lng) < 1 && Math.abs(point[1] - center.lat) < 1
+    };
+  }
   easeTo(options) { this.cameras.push(options); }
   fitBounds(options) { this.cameras.push(options); }
   zoomIn() {}

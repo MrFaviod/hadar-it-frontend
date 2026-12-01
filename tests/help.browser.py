@@ -54,7 +54,7 @@ def main():
                 search.fill('GARANTIAS')
                 expect(page.locator('.help-topic')).to_have_count(1)
                 expect(page.get_by_role('heading', name='Garantías y documentos')).to_be_visible()
-                page.get_by_role('link', name='Abrir sección: Garantías y documentos').click()
+                page.get_by_role('link', name='Garantías y documentos', exact=True).click()
                 expect(page).to_have_url(fixture.BASE + '/#/garantias')
                 # Wait for the outgoing help page to leave before navigating back:
                 # the shell uses an out-in transition, so a URL change is not a mount signal.

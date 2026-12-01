@@ -848,7 +848,7 @@
             signal: controller ? controller.signal : undefined
           });
           if (epoch !== detail.epoch || !this.phase6Owns('warranty', detail) || !this.phase6TokenOpen(token)) return false;
-          detail.item = Object.assign({ assetId: id }, payload || {});
+          detail.item = payload ? Object.assign({ assetId: id }, payload) : null;
           detail.loaded = true;
           return true;
         } catch (error) {

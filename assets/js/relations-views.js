@@ -207,7 +207,7 @@
 
         <modal-shell :open="open" :title="$t('ui.relations.add')" :eyebrow="$t('ui.relations.dialog.eyebrow')" @close="closeDialog">
           <form id="relation-form" class="form-stack" @submit.prevent="submit" novalidate>
-            <p class="form-intro"><strong>{{ asset.name }}</strong> <span class="mono">{{ asset.code }}</span>. {{ $t('ui.relations.dialog.intro') }}</p>
+            <p class="form-intro"><strong>{{ asset.name }}</strong> <span class="mono">{{ asset.code }}</span></p>
 
             <div class="field" :class="{ 'field--invalid': errors.type }">
               <label for="relation-type">{{ $t('ui.relations.field.type') }}</label>
@@ -611,6 +611,11 @@
       canEdit() {
         return typeof this.app.can === 'function' ? this.app.can('assets.edit') : false;
       },
+      samePair() {
+        const forward = String(this.dialog.forwardLabel || '').trim().toLocaleLowerCase('es');
+        const inverse = String(this.dialog.inverseLabel || '').trim().toLocaleLowerCase('es');
+        return Boolean(forward) && forward === inverse;
+      },
       outgoing() {
         return this.state.items.filter((edge) => edge.direction !== 'incoming');
       },
@@ -827,7 +832,7 @@
         <header class="panel__head">
           <div>
             <h2 id="server-relations-title">{{ $t('ui.relations.panel.title') }}</h2>
-            <p>{{ $t('ui.relations.server.count', { count: state.total }) }}</p>
+            <p v-if="state.total">{{ $t('ui.relations.server.count', { count: state.total }) }}</p>
           </div>
           <button v-if="canEdit" type="button" class="btn btn--secondary btn--small" @click="openCreate">
             <app-icon name="plus" /> {{ $t('ui.relations.add') }}
@@ -851,7 +856,6 @@
             <span class="input-shell">
               <input id="server-relation-target" v-model="search" type="search" :placeholder="$t('ui.relations.server.search_placeholder')" autocomplete="off">
             </span>
-            <span class="field__hint">{{ $t('ui.relations.server.target_hint') }}</span>
             <span class="input-shell">
               <select id="server-relation-target-select" v-model="targetId">
                 <option value="">{{ $t('ui.relations.server.target_placeholder') }}</option>
@@ -870,7 +874,6 @@
           <div class="field">
             <label for="server-relation-effective">{{ $t('ui.relations.server.effective') }}</label>
             <span class="input-shell"><input id="server-relation-effective" v-model="effectiveAt" type="datetime-local"></span>
-            <span class="field__hint">{{ $t('ui.relations.server.effective_hint') }}</span>
           </div>
           <p v-if="formError" class="form-error" role="alert">{{ formError }}</p>
           <div class="relation-form__actions">
@@ -905,7 +908,7 @@
                 <span class="assign-option__thumb"><app-icon name="layers" /></span>
                 <span>
                   <strong>{{ asset.name || asset.code }}</strong>
-                  <small>{{ asset.id }}<template v-if="asset.code"> · {{ asset.code }}</template></small>
+                  <small v-if="asset.code">{{ asset.code }}</small>
                 </span>
                 <app-icon v-if="hostDialog.newHostId === asset.id" name="check" />
               </button>
@@ -924,8 +927,7 @@
             </div>
             <div class="field">
               <label for="server-host-effective">{{ $t('ui.relations.server.effective') }}</label>
-              <span class="input-shell"><input id="server-host-effective" v-model="hostDialog.effectiveAt" type="datetime-local" aria-describedby="server-host-effective-hint"></span>
-              <span id="server-host-effective-hint" class="field__hint">{{ $t('ui.relations.server.host_effective_hint') }}</span>
+              <span class="input-shell"><input id="server-host-effective" v-model="hostDialog.effectiveAt" type="datetime-local"></span>
             </div>
 
             <p v-if="hostDialog.error" class="form-error" role="alert">{{ hostDialog.error }}</p>
@@ -979,7 +981,6 @@
           </div>
           <button v-if="redundancyCanEdit" type="button" class="btn btn--secondary btn--small" @click="openRedundancy">{{ $t('ui.redundancy.new_group') }}</button>
         </header>
-        <p class="cell-note">{{ $t('ui.redundancy.disclaimer') }}</p>
 
         <p v-if="redundancyState.loading" class="cell-note" role="status">{{ $t('ui.redundancy.loading') }}</p>
         <p v-else-if="redundancyState.error" class="form-error" role="alert">{{ redundancyState.error }}</p>
@@ -1058,8 +1059,8 @@
                     :data-redundancy-add="asset.id" @click="addRedundancyMember(asset)">
               <span class="assign-option__thumb"><app-icon name="server" /></span>
               <span>
-                <strong>{{ asset.name || asset.quickCode || asset.id }}</strong>
-                <small>{{ asset.id }}<template v-if="asset.quickCode"> · {{ asset.quickCode }}</template></small>
+                <strong>{{ asset.name || asset.quickCode }}</strong>
+                <small v-if="asset.quickCode">{{ asset.quickCode }}</small>
               </span>
               <app-icon name="plus" />
             </button>
@@ -1070,8 +1071,8 @@
           <ul v-if="redundancyDialog.members.length" class="redundancy-draft">
             <li v-for="member in redundancyDialog.members" :key="member.assetId" class="redundancy-draft__item">
               <div class="redundancy-draft__name">
-                <strong>{{ member.name || member.quickCode || member.assetId }}</strong>
-                <span class="cell-note mono">{{ member.assetId }}</span>
+                <strong>{{ member.name || member.quickCode }}</strong>
+                <span v-if="member.quickCode" class="cell-note mono">{{ member.quickCode }}</span>
                 <span v-if="member.archived" class="cell-note">{{ $t('ui.redundancy.dialog.archived') }}</span>
               </div>
               <div v-if="redundancyDialog.groupMode === 'active_passive'" class="field">
@@ -1144,21 +1145,30 @@
         this.app.closeOrganizationTypeDialog();
       },
       async save() {
+        // The link key is an internal identifier; asking a person to type one only
+        // invites duplicates and snake_case. It is derived from the visible label
+        // on create and never changes afterwards.
+        if (this.dialog.mode !== 'edit' && !this.dialog.key) this.dialog.key = this.keyFromLabel(this.dialog.forwardLabel);
         await this.app.saveOrganizationType();
+      },
+      keyFromLabel(label) {
+        const slug = String(label || '')
+          .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+          .slice(0, 48);
+        return slug || 'relacion';
       }
     },
     template: `
-      <section class="panel" aria-labelledby="server-types-title">
+      <section class="panel relation-types-panel" aria-labelledby="server-types-title">
         <header class="panel__head">
           <div>
             <h2 id="server-types-title">{{ $t('ui.relations.types.title') }}</h2>
-            <p>{{ $t('ui.relations.types.lead') }}</p>
           </div>
-          <button v-if="canConfigure" type="button" class="btn btn--secondary btn--small" @click="create">
+          <button v-if="canConfigure" type="button" class="btn btn--primary btn--small" @click="create">
             <app-icon name="plus" /> {{ $t('ui.relations.types.new') }}
           </button>
         </header>
-
         <p v-if="!canConfigure" class="cell-note">{{ $t('ui.relations.types.read_only') }}</p>
         <p v-if="app.organization.types.error" class="form-error" role="alert">{{ app.organization.types.error }}</p>
 
@@ -1166,14 +1176,13 @@
           <table class="asset-table">
             <caption class="sr-only">{{ $t('ui.relations.types.caption') }}</caption>
             <thead>
-              <tr><th scope="col">{{ $t('ui.relations.types.col_key') }}</th><th scope="col">{{ $t('ui.relations.types.col_forward') }}</th><th scope="col">{{ $t('ui.relations.types.col_inverse') }}</th><th scope="col">{{ $t('ui.relations.types.col_containment') }}</th><th scope="col">{{ $t('ui.relations.types.col_status') }}</th><th scope="col"><span class="sr-only">{{ $t('ui.relations.types.col_actions') }}</span></th></tr>
+              <tr><th scope="col">{{ $t('ui.relations.types.col_forward') }}</th><th scope="col">{{ $t('ui.relations.types.col_inverse') }}</th><th scope="col">{{ $t('ui.relations.types.col_containment') }}</th><th scope="col">{{ $t('ui.relations.types.col_status') }}</th><th scope="col"><span class="sr-only">{{ $t('ui.relations.types.col_actions') }}</span></th></tr>
             </thead>
             <tbody>
               <tr v-for="type in types" :key="type.key" class="asset-row">
-                <td :data-label="$t('ui.relations.types.col_key')"><span class="mono">{{ type.key }}</span></td>
                 <td :data-label="$t('ui.relations.types.col_forward')"><span class="cell-strong">{{ type.label }}</span></td>
                 <td :data-label="$t('ui.relations.types.col_inverse')"><span class="cell-strong">{{ type.inverse }}</span></td>
-                <td :data-label="$t('ui.relations.types.col_containment')"><span class="type-tag">{{ type.containment ? $t('ui.relations.types.yes') : $t('ui.relations.types.no') }}</span></td>
+                <td :data-label="$t('ui.relations.types.col_containment')"><span class="type-tag type-tag--plain" :title="$t('ui.relations.types.containment_hint')">{{ type.containment ? $t('ui.relations.types.yes') : $t('ui.relations.types.no') }}</span></td>
                 <td :data-label="$t('ui.relations.types.col_status')"><span class="status-pill" :class="type.active ? 'status-pill--online' : 'status-pill--retired'">{{ type.active ? $t('ui.relations.status_active') : $t('ui.relations.status_inactive') }}</span></td>
                 <td :data-label="$t('ui.relations.types.col_actions')">
                   <button v-if="canConfigure" type="button" class="quick-action" @click="edit(type)"><app-icon name="pencil" /><span>{{ $t('ui.relations.server.edit') }}</span></button>
@@ -1182,23 +1191,20 @@
             </tbody>
           </table>
         </div>
-        <p v-else-if="!app.organization.types.loading" class="cell-note">{{ $t('ui.relations.types.empty') }}</p>
+        <p v-else-if="!app.organization.types.loading && !app.organization.types.error" class="cell-note">{{ $t('ui.relations.types.empty') }}</p>
 
         <modal-shell :open="dialog.open" :title="$t('ui.relations.types.dialog_title')" :eyebrow="$t('ui.relations.types.dialog_eyebrow')" @close="close">
           <form id="server-type-form" class="field-stack" @submit.prevent="save">
             <label class="field">
-              <span class="field__label">{{ $t('ui.relations.types.col_key') }}</span>
-              <input v-model="dialog.key" type="text" :disabled="dialog.mode === 'edit'" maxlength="48" pattern="[a-z0-9_]+" required>
-              <span class="field__hint">{{ $t('ui.relations.types.key_hint') }}</span>
-            </label>
-            <label class="field">
               <span class="field__label">{{ $t('ui.relations.types.forward_label') }}</span>
-              <input v-model="dialog.forwardLabel" type="text" maxlength="80" required>
+              <input v-model="dialog.forwardLabel" type="text" maxlength="80" required :placeholder="$t('ui.relations.type_dialog.label_placeholder')">
             </label>
             <label class="field">
               <span class="field__label">{{ $t('ui.relations.types.inverse_label') }}</span>
-              <input v-model="dialog.inverseLabel" type="text" maxlength="80" required>
+              <input v-model="dialog.inverseLabel" type="text" maxlength="80" required :placeholder="$t('ui.relations.type_dialog.inverse_placeholder')">
             </label>
+            <p v-if="dialog.forwardLabel && dialog.inverseLabel" class="field__hint">{{ $t('ui.relations.types.pair_preview', { forward: dialog.forwardLabel, inverse: dialog.inverseLabel }) }}</p>
+            <p v-if="samePair" class="field__hint">{{ $t('ui.relations.types.pair_same') }}</p>
             <label class="field field--inline">
               <input v-model="dialog.containment" type="checkbox">
               <span>{{ $t('ui.relations.types.containment') }}</span>

@@ -157,6 +157,9 @@ test('claim reports invalid credentials, lockout and unavailable service separat
     [401, { detail: 'invalid credential', attempts_remaining: 3 }, 'invalid', 3],
     [422, { detail: 'invalid credential', attempts_remaining: 1 }, 'invalid', 1],
     [400, { detail: 'invalid credential' }, 'invalid', null],
+    [403, { error: 'origin_not_allowed' }, 'origin', null],
+    [403, { error: 'origin_not_configured' }, 'origin', null],
+    [403, { error: 'csrf_invalid' }, 'invalid', null],
     [423, { detail: 'locked' }, 'locked', null],
     [429, { detail: 'too many attempts' }, 'locked', null],
     [503, { detail: 'setup unavailable' }, 'unavailable', null],
@@ -231,8 +234,15 @@ test('entry decision mounts the wizard only on an explicit claim or a live setup
 
   const denied = async (url) => String(url).endsWith('/session')
     ? reply(401, { detail: 'no session' })
+    : reply(200, { ...STATUS, state: 'claimed', setup_enabled: true, claim_available: false });
+  const unfinished = await load(denied).resolveEntry(load(denied).createSetupClient({ fetch: denied, timeoutMs: 50 }), { timeoutMs: 50 });
+  assert.equal(unfinished.view, 'wizard');
+  assert.equal(unfinished.session, null, 'a claimed install without this browser session still stays in the wizard');
+
+  const finished = async (url) => String(url).endsWith('/session')
+    ? reply(401, { detail: 'no session' })
     : reply(200, { ...STATUS, state: 'complete', claim_available: false });
-  const installed = await load(denied).resolveEntry(load(denied).createSetupClient({ fetch: denied, timeoutMs: 50 }), { timeoutMs: 50 });
+  const installed = await load(finished).resolveEntry(load(finished).createSetupClient({ fetch: finished, timeoutMs: 50 }), { timeoutMs: 50 });
   assert.deepEqual({ ...installed }, { view: 'legacy', reason: 'installed' });
 
   const gone = async () => reply(404, { detail: 'Not Found' });

@@ -17,30 +17,23 @@ const ui = app + '\n' + sections;
 const main = fs.readFileSync(path.join(ROOT, 'src', 'main.tsx'), 'utf8');
 const catalog = (locale) => JSON.parse(fs.readFileSync(path.join(ROOT, 'assets', 'i18n', `${locale}.json`), 'utf8'));
 
+// Every sentence this screen shows lives in the catalog; a row whose value
+// would be a raw service word (mode, status, engine id) is not a row at all.
 const FINISH_KEYS = [
   'ui.setup.steps.finish',
   'ui.setup.finish.title',
-  'ui.setup.finish.lead',
   'ui.setup.finish.report_title',
   'ui.setup.finish.report_loading',
-  'ui.setup.finish.report_error',
   'ui.setup.finish.report_retry',
-  'ui.setup.finish.mode',
   'ui.setup.finish.owner',
-  'ui.setup.finish.ai_status',
   'ui.setup.finish.ai_provider',
-  'ui.setup.finish.ai_model',
+  'ui.setup.finish.ai_connected',
+  'ui.setup.finish.ai_postponed',
   'ui.setup.finish.storage_engine',
-  'ui.setup.finish.storage_status',
-  'ui.setup.finish.checks',
-  'ui.setup.finish.checks_value',
-  'ui.setup.finish.verified_at',
-  'ui.setup.finish.instance',
-  'ui.setup.finish.digest',
   'ui.setup.finish.download',
+  'ui.setup.finish.back',
   'ui.setup.finish.confirm',
   'ui.setup.finish.confirming',
-  'ui.setup.finish.confirm_hint',
   'ui.setup.finish.error.completion_blocked',
   'ui.setup.finish.error.session_expired',
   'ui.setup.finish.error.state_refused',
@@ -49,10 +42,7 @@ const FINISH_KEYS = [
   'ui.setup.finish.error.timeout',
   'ui.setup.finish.error.invalid_response',
   'ui.setup.complete.title',
-  'ui.setup.complete.lead',
-  'ui.setup.complete.report',
   'ui.setup.complete.link',
-  'ui.setup.complete.digest',
 ];
 
 test('both catalogs carry the finish and completed copy', () => {

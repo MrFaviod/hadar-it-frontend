@@ -7,6 +7,7 @@
 // into rows a person can read. Nothing here writes.
 
 import type { EffectiveSetting, OperationalState, SectionInput, SectionPreview } from './client';
+import type { Translator } from './strings';
 
 /** The closed location kinds the declaration accepts. */
 export const BACKUP_LOCATION_KINDS = [
@@ -144,6 +145,28 @@ export function originSettingsValues(state: OriginSettingsState): SectionInput {
   return values;
 }
 
+/**
+ * The origin/session keys whose value differs from the one the service already
+ * has. Only those need a restart: saving Sistema again with the same values
+ * must not claim there is something to restart for.
+ */
+export function changedOriginKeys(
+  values: SectionInput,
+  state: Pick<OperationalState, 'effective'> | null,
+): string[] {
+  const saved = new Map(
+    (state?.effective ?? []).map((setting) => [
+      setting.key,
+      String(setting.value ?? '').trim().toLowerCase(),
+    ]),
+  );
+  return ORIGIN_SETTING_KEYS.filter((key) => {
+    const value = values[key];
+    if (value === undefined || value === null) return false;
+    return saved.get(key) !== String(value).trim().toLowerCase();
+  });
+}
+
 /** Letters and digits plus the punctuation the service keeps, nothing else. */
 const ORGANIZATION = /^[\p{L}\p{N} &.,'"()+\-_/:@#%]*$/u;
 
@@ -155,6 +178,37 @@ export function organizationNameError(value: string): OrganizationNameProblem | 
   if (value.trim().length > 120) return 'too_long';
   if (!ORGANIZATION.test(value.trim())) return 'charset';
   return null;
+}
+
+/**
+ * Words for the value rows the configuration panel prints. A row the map does
+ * not know is dropped rather than shown as the service's own field id.
+ */
+export const SETTING_LABELS: Record<string, string> = {
+  preset: 'ui.setup.config.field.preset',
+  organizationName: 'ui.setup.config.field.organizationName',
+  provider: 'ui.setup.config.field.provider',
+  model: 'ui.setup.config.field.model',
+  kind: 'ui.setup.config.field.kind',
+  name: 'ui.setup.config.field.name',
+  enabled: 'ui.setup.config.field.enabled',
+  category: 'ui.setup.config.field.category',
+  checkType: 'ui.setup.config.field.checkType',
+  target: 'ui.setup.config.field.target',
+  location_kind: 'ui.setup.config.field.location_kind',
+  schedule: 'ui.setup.config.field.schedule',
+  retention: 'ui.setup.config.field.retention',
+  responsible: 'ui.setup.config.field.responsible',
+  auth_origin: 'ui.setup.config.field.auth_origin',
+  auth_cookie_secure: 'ui.setup.config.field.auth_cookie_secure',
+  auth_cookie_name: 'ui.setup.config.field.auth_cookie_name',
+  auth_session_minutes_default: 'ui.setup.config.field.auth_session_minutes_default',
+};
+
+/** The word for a value row, or null when the panel has none. */
+export function settingLabel(field: string, t: Translator): string | null {
+  const key = SETTING_LABELS[field];
+  return key ? t(key) : null;
 }
 
 /** What the service will store: trimmed, inner runs of whitespace collapsed. */

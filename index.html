@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -189,6 +189,7 @@
   <link rel="stylesheet" href="assets/css/config.css">
 <link rel="stylesheet" href="assets/css/extensions.css">
   <link rel="stylesheet" href="assets/css/assets-admin.css">
+  <link rel="stylesheet" href="assets/css/asset-detail.css">
   <link rel="stylesheet" href="assets/css/inventory.css">
   <link rel="stylesheet" href="assets/css/people.css">
 <link rel="stylesheet" href="assets/css/organization.css">
@@ -347,7 +348,7 @@
                    :aria-current="route.name === 'inventory' || route.name === 'detail' ? 'page' : null" @click="closeSidebar">
                   <app-icon name="inventory"></app-icon>
                   <span>{{ $t('ui.nav.inventory') }}</span>
-                  <span v-if="!serverInventory || inventoryNavTotal !== null" class="nav-link__count">{{ serverInventory ? inventoryNavTotal : assets.length }}</span>
+                  <span v-if="!serverInventory || inventoryNavTotal !== null" class="nav-link__count" :title="$t('ui.nav.inventory_count', { count: serverInventory ? inventoryNavTotal : assets.length })" :aria-label="$t('ui.nav.inventory_count', { count: serverInventory ? inventoryNavTotal : assets.length })">{{ serverInventory ? inventoryNavTotal : assets.length }}</span>
                 </a>
               </composition-nav-item>
               <composition-nav-item :app="$root" target="nav.conversation" :permitted="can('assets.view')">
@@ -363,7 +364,7 @@
                    :aria-current="route.name === 'maintenance' || route.name === 'incident' ? 'page' : null" @click="closeSidebar">
                   <app-icon name="refresh"></app-icon>
                   <span>{{ $t('ui.nav.maintenance') }}</span>
-                  <span v-if="maintenanceOverdueCount" class="nav-link__count nav-link__count--alert">{{ maintenanceOverdueCount }}</span>
+                  <span v-if="maintenanceOverdueCount" class="nav-link__count nav-link__count--alert" :title="$t('ui.nav.maintenance_overdue', { count: maintenanceOverdueCount })" :aria-label="$t('ui.nav.maintenance_overdue', { count: maintenanceOverdueCount })">{{ maintenanceOverdueCount }}</span>
                 </a>
               </composition-nav-item>
               <composition-nav-item :app="$root" target="nav.monitoring" :permitted="can('assets.view')">
@@ -372,7 +373,7 @@
                    :aria-current="route.name === 'monitoring' || route.name === 'monitorDevice' || route.name === 'monitorAlert' || route.name === 'notifications' ? 'page' : null" @click="closeSidebar">
                   <app-icon name="gauge"></app-icon>
                   <span>{{ $t('ui.nav.monitoring') }}</span>
-                  <span v-if="monitorAlertCount" class="nav-link__count nav-link__count--alert">{{ monitorAlertCount }}</span>
+                  <span v-if="monitorAlertCount" class="nav-link__count nav-link__count--alert" :title="$t('ui.nav.monitoring_alerts', { count: monitorAlertCount })" :aria-label="$t('ui.nav.monitoring_alerts', { count: monitorAlertCount })">{{ monitorAlertCount }}</span>
                 </a>
               </composition-nav-item>
               <composition-nav-item :app="$root" target="nav.infrastructure" :permitted="can('assets.view')">
@@ -416,11 +417,11 @@
                    :aria-current="route.name === 'people' || route.name === 'person' ? 'page' : null" @click="closeSidebar">
                   <app-icon name="user"></app-icon>
                   <span>{{ $t('ui.nav.people') }}</span>
-                  <span v-if="organization.peopleTotals.loaded" class="nav-link__count">{{ organization.peopleTotals.total }}</span>
+                  <span v-if="organization.peopleTotals.loaded" class="nav-link__count" :title="$t('ui.nav.people_count', { count: organization.peopleTotals.total })" :aria-label="$t('ui.nav.people_count', { count: organization.peopleTotals.total })">{{ organization.peopleTotals.total }}</span>
                 </a>
               </composition-nav-item>
               <a v-if="can('users.view')" class="nav-link" href="#/usuarios" :class="{ 'is-active': route.name === 'users' || route.name === 'user' }" :aria-current="route.name === 'users' || route.name === 'user' ? 'page' : null" @click="closeSidebar">
-                <app-icon name="user"></app-icon><span>{{ $t('ui.nav.users') }}</span><span class="nav-link__count">{{ security.users.length }}</span>
+                <app-icon name="user"></app-icon><span>{{ $t('ui.nav.users') }}</span><span class="nav-link__count" :title="$t('ui.nav.users_count', { count: security.users.length })" :aria-label="$t('ui.nav.users_count', { count: security.users.length })">{{ security.users.length }}</span>
               </a>
               <a v-if="canOpenConfig" class="nav-link" :href="'#/configuracion/' + (permittedConfigSections[0] ? permittedConfigSections[0].id : 'general')" :class="{ 'is-active': route.name === 'config' }"
                  :aria-current="route.name === 'config' ? 'page' : null" @click="closeSidebar">
@@ -433,9 +434,9 @@
             </nav>
           </div>
 
-          <div class="sidebar__section">
-            <p v-if="can('assets.view')" class="sidebar__label">{{ $t('ui.shell.categories') }}</p>
-            <div v-if="can('assets.view')" class="sidebar__categories">
+          <div v-if="can('assets.view') && categories.length" class="sidebar__section">
+            <p class="sidebar__label">{{ $t('ui.shell.categories') }}</p>
+            <div class="sidebar__categories">
               <button v-for="category in categories" :key="category.id" type="button" class="side-category"
                       :class="{ 'is-active': (serverInventory ? inventoryFilters.category : prefs.category) === category.id }" @click="filterFromSidebar(category.id); closeSidebar()">
                 <app-icon :name="category.icon"></app-icon>
@@ -446,11 +447,10 @@
           </div>
         </div>
 
-        <div class="sidebar__foot">
+        <div class="sidebar__foot" v-if="serverInventory">
           <div class="sidebar__note">
             <app-icon name="info"></app-icon>
-            <p v-if="serverInventory"><strong>{{ $t('ui.shell.server_data_title') }}</strong><span>{{ $t('ui.shell.server_data_body') }}</span></p>
-            <p v-else><strong>{{ $t('ui.shell.demo_data_title') }}</strong><span>{{ $t('ui.shell.demo_data_body') }}</span></p>
+            <p><strong>{{ $t('ui.shell.server_data_title') }}</strong><span>{{ $t('ui.shell.server_data_body') }}</span></p>
           </div>
         </div>
       </aside>
@@ -467,6 +467,12 @@
               <app-icon name="chevron-right"></app-icon>
               <strong>{{ pageLabel }}</strong>
             </div>
+            <p v-if="demoMode" class="demo-notice" data-od-id="demo-mode-notice" :title="$t('ui.shell.demo_mode')">
+              <span class="demo-notice__dot" aria-hidden="true"></span>
+              <strong>{{ $t('ui.shell.demo_badge') }}</strong>
+              <span class="sr-only">{{ $t('ui.shell.demo_mode') }}</span>
+              <demo-countdown></demo-countdown>
+            </p>
           </div>
 
           <div class="topbar__right">
@@ -478,7 +484,6 @@
               <app-icon :name="themeResolved === 'dark' ? 'sun' : 'moon'"></app-icon>
               <span class="theme-toggle__label">{{ themeToggleText }}</span>
             </button>
-            <span class="demo-chip"><span class="demo-chip__dot" aria-hidden="true"></span> {{ $t('ui.shell.prealpha') }}</span>
             <div class="user-menu" ref="userMenu">
               <button class="user-trigger" type="button" aria-haspopup="menu" :aria-expanded="userMenuOpen" @click="toggleUserMenu" @keydown.arrow-down.prevent="openUserMenu('first')" @keydown.arrow-up.prevent="openUserMenu('last')">
                 <span class="avatar" aria-hidden="true">{{ personInitials(currentUser ? currentUser.name : $t('ui.shell.user_fallback')) }}</span>
@@ -508,20 +513,13 @@
           </div>
         </header>
 
-        <p v-if="demoMode" class="demo-notice" data-od-id="demo-mode-notice">
-          <span class="demo-notice__dot" aria-hidden="true"></span>
-          <strong>{{ $t('ui.shell.demo_mode') }}</strong>
-          <demo-countdown></demo-countdown>
-          <locale-select class="demo-notice__locale"></locale-select>
-        </p>
-
         <main id="main-content" class="main" tabindex="-1">
 
-          <section v-if="workspaceCanSave && route.name !== 'panel' && route.name !== 'inventory'" class="universal-filter-strip" :aria-label="$t('ui.shell.filters_aria')" data-od-id="shared-view-filters">
+          <section v-if="workspaceCanSave && route.name !== 'panel' && route.name !== 'inventory'" class="universal-filter-strip" :class="{ 'universal-filter-strip--infra': route.name === 'map' || route.name === 'graph' }" :aria-label="$t('ui.shell.filters_aria')" data-od-id="shared-view-filters">
             <div class="universal-filter-strip__controls">
-              <label v-if="route.name==='map'||route.name==='graph'" class="sr-only" for="shared-category">{{ $t('ui.shell.filter_category') }}</label><select v-if="route.name==='map'||route.name==='graph'" id="shared-category" :value="workspaceFilters.category" @change="setWorkspaceFilter('category',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_categories') }}</option><option v-for="c in categories" :key="c.id" :value="c.id">{{c.label}}</option></select>
+              <label v-if="route.name==='map'||route.name==='graph'" class="sr-only" for="shared-category">{{ $t('ui.shell.filter_category') }}</label><select v-if="route.name==='map'||route.name==='graph'" id="shared-category" :value="workspaceFilters.category" @change="setWorkspaceFilter('category',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_categories') }}</option><option v-for="c in filterCategories" :key="c.id" :value="c.id">{{c.label}}</option></select>
               <label v-if="route.name==='map'||route.name==='graph'" class="sr-only" for="shared-site">{{ $t('ui.shell.filter_site') }}</label><select v-if="route.name==='map'||route.name==='graph'" id="shared-site" :value="workspaceFilters.site" @change="setWorkspaceFilter('site',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_sites') }}</option><option v-for="s in sites" :key="s.id" :value="s.id">{{s.label}}</option></select>
-              <label class="sr-only" for="shared-status">{{ $t('ui.shell.filter_status') }}</label><select id="shared-status" :value="workspaceFilters.status" @change="setWorkspaceFilter('status',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_statuses') }}</option><option v-for="s in assetAdmin.statuses" :key="s.id" :value="s.id">{{s.label}}</option></select>
+              <label class="sr-only" for="shared-status">{{ $t('ui.shell.filter_status') }}</label><select id="shared-status" :value="workspaceFilters.status" @change="setWorkspaceFilter('status',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_statuses') }}</option><option v-for="s in assetAdmin.statuses" :key="s.id" :value="s.id">{{ s.labelKey ? $t(s.labelKey) : s.label }}</option></select>
               <label class="sr-only" for="shared-location">{{ $t('ui.shell.filter_location') }}</label><select id="shared-location" :value="workspaceFilters.location" @change="setWorkspaceFilter('location',$event.target.value)"><option value="all">{{ $t('ui.shell.filter_all_locations') }}</option><option v-for="l in workspaceLocations.filter(l=>workspaceFilters.site==='all'||l.siteId===workspaceFilters.site)" :key="l.siteId+':'+l.id" :value="l.id">{{l.fullLabel}}</option></select>
             </div>
             <div v-if="workspaceChips.length" class="universal-filter-strip__chips" :aria-label="$t('ui.shell.filter_chips_aria')"><button v-for="chip in workspaceChips" :key="chip.kind+':'+chip.id" type="button" :aria-label="$t('ui.shell.filter_remove', { label: chip.label })" @click="removeWorkspaceFilter(chip)">{{chip.label}}<app-icon name="close"></app-icon></button><button type="button" class="text-button" @click="resetWorkspaceFilters">{{ $t('ui.shell.filter_reset') }}</button></div>
@@ -586,7 +584,7 @@
                     <app-icon name="activity"></app-icon>
                     <label class="sr-only" for="inventory-status-filter">{{ $t('ui.inventory.status_filter_label') }}</label>
                     <select id="inventory-status-filter" v-model="inventoryFilters.status">
-                      <option value="all">{{ $t('ui.inventory.all_statuses') }}</option>
+                      <option value="all">{{ $t('ui.inventory.all') }}</option>
                       <option v-for="option in inventoryStatusChoices" :key="option.value" :value="option.value">{{ option.label }}</option>
                     </select>
                     <app-icon name="chevron-down"></app-icon>
@@ -618,7 +616,7 @@
                           :class="{ 'is-active': inventoryFilters.category === category.id }" :aria-pressed="inventoryFilters.category === category.id"
                           @click="inventoryFilters.category = category.id">
                     <app-icon :name="category.icon"></app-icon>
-                    <span>{{ category.label }}</span>
+                    <span>{{ catalogCategoryName(category.label) }}</span>
                   </button>
                 </div>
 
@@ -643,34 +641,46 @@
                             <th v-if="workspaceInventory.columns.includes('location')" scope="col">{{ $t('ui.inventory.column_location') }}</th>
                             <th v-if="workspaceInventory.columns.includes('assignee')" scope="col">{{ $t('ui.inventory.column_assignee') }}</th>
                             <th v-if="workspaceInventory.columns.includes('ip')" scope="col">{{ $t('ui.inventory.column_ip') }}</th>
+                            <th v-if="inventoryItems.some(a => a.category === 'computadoras' && a.anydeskId) && can('assets.remote')" scope="col">{{ $t('ui.inventory.column_remote') }}</th>
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="asset in inventoryItems" :key="asset.id" class="asset-row" :class="{ 'is-retired': asset.retired }" @click="openAsset(asset)">
+                          <tr v-for="asset in inventoryItems" :key="asset.id" :data-id="asset.id" class="asset-row" :class="{ 'is-retired': asset.retired }" @click="openAsset(asset)">
                             <td :data-label="$t('ui.inventory.column_asset')">
                               <div class="asset-cell">
                                 <span class="asset-thumb"><img :src="assetImage(asset)" width="640" height="400" :alt="asset.name + ', ' + asset.type" loading="lazy"></span>
                                 <span class="asset-cell__text">
                                   <a :href="'#/activo/' + asset.id" class="asset-name" @click.stop="recordInventoryScroll">{{ asset.name }}</a>
-                                  <span class="asset-code mono">{{ asset.code }}<span class="asset-code__id" :title="asset.id">{{ asset.id }}</span></span>
+                                  <span class="asset-code mono">{{ asset.code }}</span>
                                 </span>
                               </div>
                             </td>
                             <td v-if="workspaceInventory.columns.includes('model')" :data-label="$t('ui.inventory.column_model')">
-                              <span class="type-tag">{{ asset.type }}</span>
+                              <span class="type-tag type-tag--plain">{{ inventoryCategoryLabel(asset) }}</span>
                               <span class="cell-note" :title="asset.brand + ' ' + asset.model">{{ asset.brand }} {{ asset.model }}</span>
                             </td>
                             <td v-if="workspaceInventory.columns.includes('location')" :data-label="$t('ui.inventory.column_location')">
-                              <span class="cell-strong">{{ assetSiteText(asset) }}</span>
-                              <span class="cell-note">{{ assetLocationText(asset) }}</span>
+                              <span v-if="asset.site || !asset.serverAsset" class="cell-strong">{{ assetSiteText(asset, true) }}</span>
+                              <span v-else class="cell-muted">—</span>
+                              <span v-if="asset.site || !asset.serverAsset" class="cell-note">{{ assetLocationText(asset, true) }}</span>
                             </td>
                             <td v-if="workspaceInventory.columns.includes('assignee')" :data-label="$t('ui.inventory.column_assignee')">
-                              <span v-if="assetResponsibleText(asset)" class="cell-strong">{{ assetResponsibleText(asset) }}</span>
-                              <span v-else class="cell-muted">{{ $t('ui.inventory.unassigned') }}</span>
+                              <template v-if="assetResponsibleText(asset)">
+                                <span class="cell-strong">{{ assetResponsibleParts(asset).name }}</span>
+                                <span v-if="assetResponsibleParts(asset).role" class="cell-note cell-note--wrap">{{ assetResponsibleParts(asset).role }}</span>
+                              </template>
+                              <span v-else class="cell-muted">—</span>
                             </td>
                             <td v-if="workspaceInventory.columns.includes('ip')" :data-label="$t('ui.inventory.column_ip')">
                               <span v-if="asset.ip" class="mono cell-ip od-nowrap">{{ asset.ip }}</span>
                               <span v-else class="cell-muted">—</span>
+                            </td>
+                            <td v-if="inventoryItems.some(a => a.category === 'computadoras' && a.anydeskId) && can('assets.remote')" :data-label="$t('ui.inventory.column_remote')">
+                              <div v-if="asset.category === 'computadoras' && asset.anydeskId" class="quick-actions">
+                                <button type="button" class="quick-action" @click.stop="openAnyDesk(asset)">
+                                  <app-icon name="remote"></app-icon><span>{{ $t('ui.inventory.open_anydesk') }}</span>
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         </tbody>
@@ -692,12 +702,12 @@
                           </div>
                           <p class="asset-card__model">{{ asset.brand }} {{ asset.model }}</p>
                           <div class="asset-card__meta">
-                            <span><app-icon name="map-pin"></app-icon>{{ assetSiteText(asset) }}</span>
-                            <span><app-icon name="user"></app-icon>{{ assetResponsibleText(asset) || $t('ui.inventory.unassigned') }}</span>
+                            <span><app-icon name="map-pin"></app-icon>{{ assetSiteText(asset, true) }}</span>
+                            <span><app-icon name="user"></app-icon>{{ assetResponsibleText(asset) || '—' }}</span>
                           </div>
                           <div class="asset-card__foot">
                             <span class="mono">{{ asset.ip || $t('ui.inventory.no_ip') }}</span>
-                            <span class="cell-muted">{{ assetLocationText(asset) }}</span>
+                            
                           </div>
                         </div>
                         </a>
@@ -747,7 +757,7 @@
               <section v-else-if="route.name === 'people'" class="page people-page" aria-labelledby="people-title">
                 <header class="page-head">
                   <div class="page-head__copy">
-                    <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.people.eyebrow') }}</p>
+                    <p v-if="$t('ui.people.eyebrow')" class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.people.eyebrow') }}</p>
                     <h1 id="people-title">{{ $t('ui.people.title') }}</h1>
 
                   </div>
@@ -756,7 +766,7 @@
                   </button>
                 </header>
 
-                <div class="stats-strip" role="list" :aria-label="$t('ui.people.stats_aria')">
+                <div class="stats-strip" :class="{ 'stats-strip--three': serverOrganizationMode }" role="list" :aria-label="$t('ui.people.stats_aria')">
                   <div class="stat" role="listitem">
                     <span class="stat__icon"><app-icon name="user"></app-icon></span>
                     <div><span class="stat__value">{{ serverOrganizationMode ? organization.people.total : people.length }}</span><span class="stat__label">{{ $t('ui.people.stat_total', { count: serverOrganizationMode ? organization.people.total : people.length }) }}</span></div>
@@ -838,7 +848,7 @@
                         <th scope="col">{{ $t('ui.people.col_role') }}</th>
                         <th scope="col">{{ $t('ui.people.col_department') }}</th>
                         <th scope="col">{{ $t('ui.people.col_site') }}</th>
-                        <th scope="col">{{ $t('ui.people.col_assets') }}</th>
+                        <th v-if="!serverOrganizationMode" scope="col">{{ $t('ui.people.col_assets') }}</th>
                         <th scope="col">{{ $t('ui.people.col_status') }}</th>
                         <th scope="col"><span class="sr-only">{{ $t('ui.people.col_actions') }}</span></th>
                       </tr>
@@ -850,14 +860,14 @@
                             <span class="person-avatar" :class="{ 'is-inactive': !person.active }" aria-hidden="true">{{ personInitials(person.name) }}</span>
                             <span class="person-cell__text">
                               <a :href="'#/persona/' + person.id" class="asset-name">{{ person.name }}</a>
-                              <span class="cell-note">{{ person.email || $t('ui.people.no_email') }}</span>
+                              <span v-if="personEmail(person)" class="cell-note">{{ personEmail(person) }}</span>
                             </span>
                           </div>
                         </td>
                         <td :data-label="$t('ui.people.col_role')"><span class="cell-strong">{{ person.role || $t('ui.people.no_role') }}</span></td>
                         <td :data-label="$t('ui.people.col_department')"><span class="type-tag">{{ departmentLabel(person.departmentId) }}</span></td>
                         <td :data-label="$t('ui.people.col_site')"><span class="cell-strong">{{ personSiteLabel(person.siteId) }}</span></td>
-                        <td :data-label="$t('ui.people.col_assets')"><span class="person-assets-count">{{ personAssetCountLabel(person) }}</span></td>
+                        <td v-if="!serverOrganizationMode" :data-label="$t('ui.people.col_assets')"><span class="person-assets-count">{{ personAssetCountLabel(person) }}</span></td>
                         <td :data-label="$t('ui.people.col_status')">
                           <span class="status-pill" :class="person.active ? 'status-pill--online' : 'status-pill--retired'">{{ personStatusLabel(person) }}</span>
                         </td>
@@ -924,11 +934,10 @@
                   <span class="person-avatar person-avatar--xl" :class="{ 'is-inactive': !currentPerson.active }" aria-hidden="true">{{ personInitials(currentPerson.name) }}</span>
                   <div class="person-head__copy">
                     <div class="detail-eyebrow">
-                      <span class="type-tag">{{ departmentLabel(currentPerson.departmentId) }}</span>
                       <span class="status-pill" :class="currentPerson.active ? 'status-pill--online' : 'status-pill--retired'">{{ personStatusLabel(currentPerson) }}</span>
                     </div>
                     <h1 id="person-title">{{ currentPerson.name }}</h1>
-                    <p>{{ currentPerson.role || $t('ui.people.no_role_defined') }} · {{ personSiteLabel(currentPerson.siteId) }}</p>
+                    <p class="person-head__line"><span class="person-head__role">{{ currentPerson.role || $t('ui.people.no_role_defined') }}</span><span v-if="personSiteLabel(currentPerson.siteId)" class="person-head__site">{{ personSiteLabel(currentPerson.siteId) }}</span></p>
                   </div>
                   <div class="person-head__actions">
                     <button v-if="can('people.edit')" type="button" class="btn btn--secondary" @click="openPersonDialog(currentPerson)">
@@ -951,12 +960,12 @@
                 <div class="person-layout">
                   <section class="panel person-contact" aria-labelledby="person-contact-title">
                     <header class="panel__head">
-                      <div><span class="eyebrow">{{ $t('ui.people.contact_eyebrow') }}</span><h2 id="person-contact-title">{{ $t('ui.people.contact_title') }}</h2></div>
+                      <div><h2 id="person-contact-title">{{ $t('ui.people.contact_title') }}</h2></div>
                     </header>
                     <dl class="person-facts">
                       <div>
                         <dt>{{ $t('ui.people.email') }}</dt>
-                        <dd><a v-if="currentPerson.email" :href="'mailto:' + currentPerson.email">{{ currentPerson.email }}</a><span v-else class="cell-muted">{{ $t('ui.people.no_email') }}</span></dd>
+                        <dd><a v-if="personEmail(currentPerson)" :href="'mailto:' + personEmail(currentPerson)">{{ personEmail(currentPerson) }}</a><span v-else class="cell-muted">{{ $t('ui.people.no_email') }}</span></dd>
                       </div>
                       <div>
                         <dt>{{ $t('ui.people.phone') }}</dt>
@@ -980,7 +989,6 @@
                   <section v-if="can('assets.view')" class="panel person-assets" aria-labelledby="person-assets-title">
                     <header class="panel__head person-assets__head">
                       <div>
-                        <span class="eyebrow">{{ $t('ui.people.assets_eyebrow') }}</span>
                         <h2 id="person-assets-title">{{ $t('ui.people.assets_title') }}</h2>
                       </div>
                       <div class="view-switch" role="group" :aria-label="$t('ui.people.view_aria')">
@@ -998,10 +1006,10 @@
                         <table class="asset-table">
                           <thead>
                             <tr>
-                              <th scope="col">{{ $t('ui.people.col_asset') }}</th>
+                              <th scope="col" style="width:30%">{{ $t('ui.people.col_asset') }}</th>
                               <th scope="col">{{ $t('ui.people.col_type') }}</th>
                               <th scope="col">{{ $t('ui.people.col_site') }}</th>
-                              <th scope="col">{{ $t('ui.people.col_ip') }}</th>
+                              <th scope="col" style="width:20%">{{ $t('ui.people.col_ip') }}</th>
                               <th scope="col"><span class="sr-only">{{ $t('ui.people.col_actions') }}</span></th>
                             </tr>
                           </thead>
@@ -1009,11 +1017,11 @@
                             <tr v-for="asset in personAssets" :key="asset.id" class="asset-row" @click="openAsset(asset)">
                               <td :data-label="$t('ui.people.col_asset')">
                                 <a :href="'#/activo/' + asset.id" class="asset-name">{{ asset.name }}</a>
-                                <span class="asset-code mono">{{ asset.id }}</span>
+                                <span class="asset-code mono">{{ asset.code }}</span>
                               </td>
-                              <td :data-label="$t('ui.people.col_type')"><span class="type-tag">{{ asset.type }}</span></td>
+                              <td :data-label="$t('ui.people.col_type')"><span class="type-tag">{{ assetTypeLabel(asset) }}</span></td>
                               <td :data-label="$t('ui.people.col_site')"><span class="cell-strong">{{ siteLabel(asset.site) }}</span><span class="cell-note">{{ locationLabel(asset) }}</span></td>
-                              <td :data-label="$t('ui.people.col_ip')"><span class="mono cell-ip">{{ asset.ip || '—' }}</span></td>
+                              <td :data-label="$t('ui.people.col_ip')"><span class="cell-ip" style="overflow-wrap:anywhere">{{ ipBreakable(asset.ip) || '—' }}</span></td>
                               <td :data-label="$t('ui.people.col_actions')">
                                 <div class="quick-actions" @click.stop>
                                   <button v-if="can('assets.assign')" type="button" class="quick-action" :aria-label="$t('ui.people.reassign_aria', { name: asset.name })" :title="$t('ui.people.reassign')" @click="openAssignAsset(asset)">
@@ -1038,7 +1046,7 @@
                           <div class="person-asset-card__body">
                             <div class="person-asset-card__title">
                               <h3><a :href="'#/activo/' + asset.id">{{ asset.name }}</a></h3>
-                              <span class="mono">{{ asset.id }}</span>
+                              <span class="mono">{{ asset.code }}</span>
                             </div>
                             <p>{{ asset.brand }} {{ asset.model }}</p>
                             <div class="person-asset-card__meta">
@@ -1066,7 +1074,7 @@
                   </section>
                 </div>
 
-                <section v-if="serverOrganizationMode" class="panel person-history" aria-labelledby="person-history-title">
+                <section v-if="serverOrganizationMode && (organization.personHistory.total > 0 || organization.personHistory.loading || organization.personHistory.error)" class="panel person-history" aria-labelledby="person-history-title">
                   <header class="panel__head">
                     <div>
                       <h2 id="person-history-title">{{ $t('ui.people.history_title') }}</h2>
@@ -1078,7 +1086,7 @@
                     <li v-for="item in organization.personHistory.items" :key="item.id" class="history-list__item">
                       <div>
                         <strong>{{ item.titleKey ? $t(item.titleKey) : item.title }}</strong>
-                        <span class="cell-note">{{ item.actorUsername || $t('ui.people.system_actor') }} · {{ item.source }} · {{ formatServerTimestamp(item.recordedAt) }}</span>
+                        <span class="cell-note">{{ historyMeta(item.actorUsername, item.recordedAt) }}</span>
                         <span v-if="item.effectiveAt" class="cell-note">{{ $t('ui.people.effective', { date: formatServerTimestamp(item.effectiveAt) }) }}</span>
                         <p v-if="item.reason" class="cell-note">{{ $t('ui.people.reason', { reason: item.reason }) }}</p>
                         <p v-if="item.notes" class="cell-note">{{ $t('ui.people.notes', { notes: item.notes }) }}</p>
@@ -1091,7 +1099,7 @@
                   </button>
                 </section>
 
-                <section v-if="serverOrganizationMode && organizationDirectoryMode" class="panel person-history" aria-labelledby="person-assets-history-title">
+                <section v-if="serverOrganizationMode && organizationDirectoryMode && (organization.personAssetHistory.items.length || organization.personAssetHistory.loading || organization.personAssetHistory.error)" class="panel person-history" aria-labelledby="person-assets-history-title">
                   <header class="panel__head">
                     <div>
                       <h2 id="person-assets-history-title">{{ $t('ui.people.moves_title') }}</h2>
@@ -1105,10 +1113,10 @@
                       <div>
                         <strong>{{ entry.titleKey ? $t(entry.titleKey) : entry.title }}</strong>
                         <span class="cell-note">
-                          <a :href="'#/activo/' + entry.assetId">{{ entry.assetName || entry.assetId }}</a>
-                          <template v-if="entry.quickCode"> · <span class="mono">{{ entry.quickCode }}</span></template>
+                          <a :href="'#/activo/' + entry.assetId">{{ entry.assetName || entry.quickCode || $t('ui.people.asset_unknown') }}</a>
+                          <template v-if="entry.quickCode && entry.assetName"> · <span class="mono">{{ entry.quickCode }}</span></template>
                         </span>
-                        <span class="cell-note">{{ entry.actorUsername || $t('ui.people.system_actor') }} · {{ entry.source || $t('ui.people.source_server') }} · {{ formatServerTimestamp(entry.recordedAt) }}</span>
+                        <span class="cell-note">{{ historyMeta(entry.actorUsername, entry.recordedAt) }}</span>
                         <span v-if="entry.effectiveAt" class="cell-note">{{ $t('ui.people.effective', { date: formatServerTimestamp(entry.effectiveAt) }) }}</span>
                         <p v-if="entry.reason" class="cell-note">{{ $t('ui.people.reason', { reason: entry.reason }) }}</p>
                         <p v-if="entry.notes" class="cell-note">{{ $t('ui.people.notes', { notes: entry.notes }) }}</p>
@@ -1138,9 +1146,7 @@
               <section v-else-if="route.name === 'config'" class="page config-page" aria-labelledby="config-title">
                 <header class="page-head config-page__head">
                   <div class="page-head__copy">
-                    <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.shell.config_eyebrow') }}</p>
                     <h1 id="config-title">{{ $t('ui.page.settings') }}</h1>
-
                   </div>
                   <div v-if="!serverOrganizationMode" class="page-head__meta" :aria-label="$t('ui.shell.config_summary_aria')">
                     <span class="mono">{{ $t('ui.shell.config_categories', { count: categories.length }) }}</span>
@@ -1179,9 +1185,7 @@
                         <div>
                           <p class="eyebrow">{{ $t('ui.catalog.general.eyebrow') }}</p>
                           <h2 id="config-general-title">{{ $t('ui.catalog.general.title') }}</h2>
-
                         </div>
-                        <span class="config-badge"><app-icon name="sliders"></app-icon> {{ $t('ui.catalog.general.badge') }}</span>
                       </header>
 
                       <div class="brand-preview">
@@ -1203,8 +1207,6 @@
                         <div>
                           <p class="eyebrow">{{ $t('ui.catalog.categories.eyebrow') }}</p>
                           <h2 id="config-categories-title">{{ $t('ui.catalog.categories.title') }}</h2>
-                          <p v-if="inventoryCatalogReady">{{ $t('ui.catalog.categories.lead_server') }}</p>
-                          <p v-else>{{ $t('ui.catalog.categories.lead_local') }}</p>
                         </div>
                         <button v-if="inventoryCatalogReady && inventoryCanConfigure('fields')" type="button" class="btn btn--primary btn--small" data-od-id="create-server-category" @click="openCategoryDialog()">
                           <app-icon name="plus"></app-icon> {{ $t('ui.catalog.categories.new') }}
@@ -1231,12 +1233,12 @@
                           <span class="category-row__image"><img :src="assetImage({ category: category.id })" width="640" height="400" alt=""></span>
                           <div class="category-row__copy">
                             <div class="category-row__title">
-                              <strong>{{ category.label }}</strong>
+                              <strong>{{ catalogCategoryName(category.label) }}</strong>
                               <span class="mono">{{ $t('ui.catalog.categories.prefix', { prefix: category.prefix }) }}</span>
-                              <span class="chip chip--muted">{{ $t('ui.catalog.categories.tech_count', { count: category.tech.length }) }}</span>
+                              <span v-if="category.tech.length" class="chip chip--muted">{{ $t('ui.catalog.categories.tech_count', { count: category.tech.length }) }}</span>
+                              <span v-else class="chip chip--muted">{{ $t('ui.catalog.categories.no_tech_short') }}</span>
                               <span v-if="category.active === false" class="chip chip--outline">{{ $t('ui.catalog.categories.inactive') }}</span>
                             </div>
-                            <p>{{ category.tech.length ? category.tech.join(', ') : $t('ui.catalog.categories.no_tech') }}</p>
                           </div>
                           <div v-if="inventoryCanConfigure('fields')" class="config-row-actions">
                             <button type="button" class="config-icon-action" :aria-label="$t('ui.catalog.categories.edit_aria', { label: category.label })" :title="$t('ui.catalog.categories.edit_title')" @click="openCategoryDialog(category)">
@@ -1327,7 +1329,6 @@
                         <div>
                           <p class="eyebrow">{{ $t('ui.organization.config.sites_eyebrow') }}</p>
                           <h2 id="config-sites-title">{{ $t('ui.shell.config_section_sedes') }}</h2>
-                          <p>{{ $t('ui.organization.config.sites_lead') }}</p>
                         </div>
                         <button type="button" class="btn btn--primary btn--small" @click="openSiteDialog()">
                           <app-icon name="plus"></app-icon> {{ $t('ui.asset.site.new_title') }}
@@ -1346,19 +1347,19 @@
                             <span class="site-row__icon"><app-icon name="building"></app-icon></span>
                             <div class="site-row__copy">
                               <h3>{{ site.name }} <span class="level-tag">{{ organizationLevelName(site.level) }}</span></h3>
-                              <p>{{ $t('ui.organization.config.building_count', organizationLocationChildren(site.id, 'building').length) }} · {{ site.description || $t('ui.organization.config.no_description') }}</p>
-                              <p v-if="site.latitude !== null && site.longitude !== null" class="cell-note mono">{{ site.latitude }}, {{ site.longitude }}</p>
+                              <p>{{ $t('ui.organization.config.building_count', { count: organizationLocationChildren(site.id, 'building').length }) }}</p>
+                              <p v-if="site.description" class="site-row__desc">{{ site.description }}</p>
                               <p v-if="!site.active" class="cell-note">{{ $t('ui.organization.config.inactive') }}</p>
                             </div>
                             <div v-if="organizationSitesConfigMode" class="config-row-actions">
-                              <button type="button" class="config-icon-action" :aria-label="$t('ui.organization.config.add_building_in', { name: site.name })" :title="$t('ui.organization.config.add_building')" @click="openOrganizationLocationDialog({ level: 'building', parentId: site.id })">
-                                <app-icon name="plus"></app-icon>
+                              <button type="button" class="config-icon-action config-icon-action--labeled" :aria-label="$t('ui.organization.config.add_building_in', { name: site.name })" :title="$t('ui.organization.config.add_building')" @click="openOrganizationLocationDialog({ level: 'building', parentId: site.id })">
+                                <app-icon name="plus"></app-icon><span class="config-icon-action__label">{{ $t('ui.organization.config.add_building') }}</span>
                               </button>
-                              <button type="button" class="config-icon-action" :aria-label="$t('ui.organization.config.edit_named', { name: site.name })" :title="$t('ui.asset.site.edit_title')" @click="openOrganizationLocationDialog({ level: 'site', location: site })">
-                                <app-icon name="pencil"></app-icon>
+                              <button type="button" class="config-icon-action config-icon-action--labeled" :aria-label="$t('ui.organization.config.edit_named', { name: site.name })" :title="$t('ui.asset.site.edit_title')" @click="openOrganizationLocationDialog({ level: 'site', location: site })">
+                                <app-icon name="pencil"></app-icon><span class="config-icon-action__label">{{ $t('ui.asset.site.edit_title') }}</span>
                               </button>
-                              <button type="button" class="config-icon-action" :aria-label="site.active ? $t('ui.organization.config.deactivate_named', { name: site.name }) : $t('ui.organization.config.reactivate_named', { name: site.name })" :title="site.active ? $t('ui.organization.config.deactivate_site') : $t('ui.organization.config.reactivate_site')" @click="setOrganizationLocationActive(site, !site.active)">
-                                <app-icon :name="site.active ? 'close' : 'restore'"></app-icon>
+                              <button type="button" class="config-icon-action config-icon-action--labeled" :aria-label="site.active ? $t('ui.organization.config.deactivate_named', { name: site.name }) : $t('ui.organization.config.reactivate_named', { name: site.name })" :title="site.active ? $t('ui.organization.config.deactivate_site') : $t('ui.organization.config.reactivate_site')" @click="setOrganizationLocationActive(site, !site.active)">
+                                <app-icon :name="site.active ? 'close' : 'restore'"></app-icon><span class="config-icon-action__label">{{ site.active ? $t('ui.organization.config.deactivate_site') : $t('ui.organization.config.reactivate_site') }}</span>
                               </button>
                             </div>
                           </header>
@@ -1368,7 +1369,7 @@
                               <div class="location-row" :class="{ 'location-row--inactive': !building.active }">
                                 <span class="location-row__pin"><app-icon name="building"></app-icon></span>
                                 <span class="location-row__label">{{ building.name }} <span class="level-tag">{{ organizationLevelName(building.level) }}</span></span>
-                                <span class="location-row__count">{{ $t('ui.organization.config.floor_count', organizationLocationChildren(building.id, 'floor').length) }}</span>
+                                <span class="location-row__count">{{ $t('ui.organization.config.floor_count', { count: organizationLocationChildren(building.id, 'floor').length }) }}</span>
                                 <div v-if="organizationSitesConfigMode" class="config-row-actions">
                                   <button type="button" class="config-icon-action" :aria-label="$t('ui.organization.config.add_floor_in', { name: building.name })" :title="$t('ui.organization.config.add_floor')" @click="openOrganizationLocationDialog({ level: 'floor', parentId: building.id })">
                                     <app-icon name="plus"></app-icon>
@@ -1389,7 +1390,7 @@
                                     {{ floor.name }} <span class="level-tag">{{ organizationLevelName(floor.level) }}</span>
                                     <span v-if="floor.planRef" class="cell-note"> {{ $t('ui.organization.config.plan_ref', { ref: floor.planRef }) }}<template v-if="floor.planPage"> {{ $t('ui.organization.config.plan_page', { page: floor.planPage }) }}</template></span>
                                   </span>
-                                  <span class="location-row__count">{{ $t('ui.organization.config.room_zone_count', organizationLocationChildren(floor.id, 'room_zone').length) }}</span>
+                                  <span class="location-row__count">{{ $t('ui.organization.config.room_zone_count', { count: organizationLocationChildren(floor.id, 'room_zone').length }) }}</span>
                                   <div v-if="organizationSitesConfigMode" class="config-row-actions">
                                     <button type="button" class="config-icon-action" :aria-label="$t('ui.organization.config.add_room_zone_in', { name: floor.name })" :title="$t('ui.organization.config.add_room_zone')" @click="openOrganizationLocationDialog({ level: 'room_zone', parentId: floor.id })">
                                       <app-icon name="plus"></app-icon>
@@ -1405,8 +1406,7 @@
 
                                 <div v-for="room in organizationLocationChildren(floor.id, 'room_zone')" :key="room.id" class="location-row location-row--room" :class="{ 'location-row--inactive': !room.active }">
                                   <span class="location-row__pin"><app-icon name="map-pin"></app-icon></span>
-                                  <span class="location-row__label">{{ room.name }} <span class="level-tag">{{ organizationLevelName(room.level) }}</span></span>
-                                  <span class="location-row__count">{{ room.description || $t('ui.organization.config.no_description') }}</span>
+                                  <span class="location-row__label">{{ room.name }} <span class="level-tag">{{ organizationLevelName(room.level) }}</span><span v-if="room.description" class="location-row__note">{{ room.description }}</span></span>
                                   <div v-if="organizationSitesConfigMode" class="config-row-actions">
                                     <button type="button" class="config-icon-action" :aria-label="$t('ui.organization.config.edit_named', { name: room.name })" :title="$t('ui.organization.config.edit_room_zone')" @click="openOrganizationLocationDialog({ level: 'room_zone', location: room })">
                                       <app-icon name="pencil"></app-icon>
@@ -1479,19 +1479,17 @@
                         <p>{{ $t('ui.organization.config.empty_sites_demo') }}</p>
                         <button type="button" class="btn btn--primary btn--small" @click="openSiteDialog()"><app-icon name="plus"></app-icon> {{ $t('ui.asset.site.create') }}</button>
                       </div>
-
-                      <p class="config-note"><app-icon name="info"></app-icon> {{ $t('ui.organization.config.sites_delete_note') }}</p>
                     </section>
 
                     <!-- Personas -->
                     <section v-else-if="route.section === 'personas'" class="config-section" aria-labelledby="config-people-title">
                       <header class="config-section__head">
                         <div>
-                          <p class="eyebrow">{{ $t('ui.asset.department.eyebrow') }}</p>
+                          <p v-if="$t('ui.asset.department.eyebrow')" class="eyebrow">{{ $t('ui.asset.department.eyebrow') }}</p>
                           <h2 id="config-people-title">{{ $t('ui.organization.config.people_title') }}</h2>
-                          <p>{{ $t('ui.organization.config.people_lead') }}</p>
+                          <p v-if="$t('ui.organization.config.people_lead')">{{ $t('ui.organization.config.people_lead') }}</p>
                         </div>
-                        <button type="button" class="btn btn--primary btn--small" @click="openDepartmentDialog()">
+                        <button v-if="!serverOrganizationMode || organizationDepartmentsConfigMode" type="button" class="btn btn--primary btn--small" @click="openDepartmentDialog()">
                           <app-icon name="plus"></app-icon> {{ $t('ui.asset.department.new_title') }}
                         </button>
                       </header>
@@ -1516,7 +1514,7 @@
                               {{ department.label }}
                               <span v-if="serverOrganizationMode && department.active === false" class="level-tag">{{ $t('ui.organization.config.inactive_masculine') }}</span>
                             </strong>
-                            <span class="mono">{{ $t('ui.organization.config.person_count', departmentPeopleCount(department.id)) }}</span>
+                            <span class="mono" v-if="departmentPeopleCount(department.id) !== null">{{ $t('ui.organization.config.person_count_total', { count: departmentPeopleCount(department.id) }) }}</span>
                           </div>
                           <div class="config-row-actions">
                             <template v-if="!serverOrganizationMode || organizationDepartmentsConfigMode">
@@ -1524,7 +1522,7 @@
                                 <app-icon name="pencil"></app-icon>
                               </button>
                               <button v-if="serverOrganizationMode" type="button" class="config-icon-action" :aria-label="department.active === false ? $t('ui.organization.config.reactivate_named', { name: department.label }) : $t('ui.organization.config.deactivate_named', { name: department.label })" :title="department.active === false ? $t('ui.organization.config.reactivate_department') : $t('ui.organization.config.deactivate_department')" @click="setOrganizationDepartmentActive(department, department.active === false)">
-                                <app-icon :name="department.active === false ? 'restore' : 'close'"></app-icon>
+                                <app-icon :name="department.active === false ? 'restore' : 'lock'"></app-icon>
                               </button>
                               <button v-else type="button" class="config-icon-action config-icon-action--danger" :aria-label="$t('ui.organization.config.delete_named', { name: department.label })" :title="$t('ui.organization.config.delete_department')" @click="requestDeleteDepartment(department)">
                                 <app-icon name="trash"></app-icon>
@@ -1542,18 +1540,16 @@
                         <button v-if="!serverOrganizationMode || organizationDepartmentsConfigMode" type="button" class="btn btn--primary btn--small" @click="openDepartmentDialog()"><app-icon name="plus"></app-icon> {{ $t('ui.asset.department.create') }}</button>
                       </div>
 
-                      <p class="config-note"><app-icon name="info"></app-icon> {{ $t('ui.organization.config.departments_delete_note') }}</p>
+                      <p v-if="$t('ui.organization.config.departments_delete_note')" class="config-note"><app-icon name="info"></app-icon> {{ $t('ui.organization.config.departments_delete_note') }}</p>
                     </section>
 
                     <!-- Integraciones -->
                     <section v-else-if="route.section === 'integraciones'" class="config-section" aria-labelledby="config-integrations-title">
                       <header class="config-section__head">
-                        <div>
-                          <p class="eyebrow">{{ $t('ui.asset.detail.connectivity') }}</p>
+                        <div style="min-width:0;flex:1 1 auto">
                           <h2 id="config-integrations-title">{{ $t('ui.shell.config_section_integraciones') }}</h2>
                           <p>{{ $t('ui.organization.config.integrations_lead') }}</p>
                         </div>
-                        <span class="config-badge"><app-icon name="shield"></app-icon> {{ $t('ui.organization.config.local_badge') }}</span>
                       </header>
 
                       <form id="integrations-form" class="form-stack" @submit.prevent="saveIntegrations" novalidate>
@@ -1570,35 +1566,26 @@
                                 <input v-model="integrationDraft[definition.id].enabled" type="checkbox"
                                        :aria-label="integrationDraft[definition.id].enabled ? $t('ui.organization.config.integration_deactivate', { name: definition.name }) : $t('ui.organization.config.integration_activate', { name: definition.name })">
                                 <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
-                                <span class="switch__text">{{ integrationDraft[definition.id].enabled ? $t('ui.organization.config.integration_active') : $t('ui.organization.config.inactive') }}</span>
                               </label>
                             </header>
 
                             <div v-if="integrationDraft[definition.id].enabled" class="integration-card__body">
                               <div class="field" :class="{ 'field--invalid': integrationErrors[definition.id] }">
                                 <label :for="'integration-' + definition.id">{{ definition.urlLabel }}</label>
-                                <div class="input-shell input-shell--plain">
-                                  <app-icon :name="definition.icon"></app-icon>
-                                  <input :id="'integration-' + definition.id" v-model="integrationDraft[definition.id].url" type="url" inputmode="url"
-                                         :placeholder="definition.placeholder" :aria-invalid="!!integrationErrors[definition.id]">
-                                </div>
-                                <p class="field__hint">{{ definition.hint }}</p>
+                                <input :id="'integration-' + definition.id" v-model="integrationDraft[definition.id].url" class="integration-card__url" type="url"
+                                       inputmode="url" spellcheck="false" autocapitalize="off" :placeholder="definition.placeholder" :aria-invalid="!!integrationErrors[definition.id]">
                                 <p v-if="integrationErrors[definition.id]" class="field__error">{{ integrationErrors[definition.id] }}</p>
                               </div>
-                              <p class="integration-card__usage"><app-icon name="inventory"></app-icon> {{ $t('ui.organization.config.integration_usage', integrationUsage(definition.id)) }}</p>
+                              <p class="integration-card__usage"><app-icon name="inventory"></app-icon> {{ definition.id === 'anydesk' ? $t('ui.shell.integration_usage_anydesk', { count: integrationUsage(definition.id) }) : $t('ui.shell.integration_usage_rmm', { count: integrationUsage(definition.id) }) }}</p>
                             </div>
                             <p v-else class="integration-card__off">{{ $t('ui.organization.config.integration_disabled_note') }}</p>
                           </article>
                         </div>
 
-                        <div class="form-note">
-                          <app-icon name="shield"></app-icon>
-                          <p>{{ $t('ui.organization.config.integration_note') }}</p>
-                        </div>
                         <p v-if="integrationErrors.general" class="form-error" role="alert">{{ integrationErrors.general }}</p>
 
                         <div class="config-form-foot">
-                          <p class="config-form-foot__note">{{ $t('ui.organization.config.integration_save_note') }}</p>
+                          <span></span>
                           <button type="submit" class="btn btn--primary">{{ $t('ui.asset.config.save') }}</button>
                         </div>
                       </form>
@@ -1626,11 +1613,10 @@
 
               <!-- Explorador de infraestructura -->
               <section v-else-if="route.name === 'map'" class="page" aria-labelledby="infra-title">
-                <p v-if="serverOrganizationMode" class="server-notice" role="status">
+                <p v-if="serverOrganizationMode && (organization.map.truncated || organization.map.error)" class="server-notice" role="status">
                   <app-icon name="map-pin"></app-icon>
-                  {{ $t('ui.organization.config.map_notice') }}
                   <span v-if="organization.map.truncated">{{ $t('ui.organization.config.map_truncated') }}</span>
-                  <span v-if="organization.map.error"> · {{ organization.map.error }}</span>
+                  <span v-if="organization.map.error">{{ organization.map.error }}</span>
                 </p>
                 <map-explorer v-if="!serverOrganizationMode || organizationAssetsMode" ref="workspaceView" :app="$root" :focus-id="route.focusId || ''"></map-explorer>
                 <div v-else class="config-empty" role="status">
@@ -1642,12 +1628,10 @@
 
               <!-- Grafo de relaciones -->
               <section v-else-if="route.name === 'graph'" class="page" aria-labelledby="graph-title">
-                <p v-if="serverOrganizationMode" class="server-notice" role="status">
+                <p v-if="serverOrganizationMode && (organization.graph.truncated || (serverGraphMode &amp;&amp; organization.graph.error))" class="server-notice" role="status">
                   <app-icon name="network"></app-icon>
-                  {{ $t('ui.organization.config.graph_notice', { depth: organization.graph.depth }) }}
-                  <span>{{ organization.graph.nodes.length }} {{ $t('ui.organization.config.graph_count_nodes', organization.graph.nodes.length) }}{{ $t('ui.organization.config.graph_counts_join') }}{{ organization.graph.edges.length }} {{ $t('ui.organization.config.graph_count_edges', organization.graph.edges.length) }}.</span>
-                  <!-- The contract marks a bounded traversal (depthTruncated) separately from cut nodes/edges.
-                       Every reason is named, and an unknown future reason still yields a truthful bounded notice. -->
+                  <!-- The canvas footer already states the visible node and link counts;
+                       this notice only names a bounded or failed result. -->
                   <span v-if="organization.graph.truncated">{{ $t('ui.organization.config.graph_truncated_prefix') }} <span v-if="organization.graph.depthTruncated">{{ $t('ui.organization.config.graph_truncated_depth') }}</span><span v-if="organization.graph.depthTruncated && (organization.graph.nodesTruncated || organization.graph.edgesTruncated)">{{ $t('ui.organization.config.graph_truncated_sep') }}</span><span v-if="organization.graph.nodesTruncated">{{ $t('ui.organization.config.graph_truncated_nodes') }}</span><span v-if="organization.graph.edgesTruncated">{{ $t(organization.graph.nodesTruncated ? 'ui.organization.config.graph_truncated_then_edges' : 'ui.organization.config.graph_truncated_edges') }}</span><span v-if="!organization.graph.depthTruncated && !organization.graph.nodesTruncated && !organization.graph.edgesTruncated">{{ $t('ui.organization.config.graph_truncated_unknown') }}</span>.</span>
                   <span v-if="serverGraphMode && organization.graph.error"> · {{ organization.graph.error }}</span>
                 </p>
@@ -1694,7 +1678,7 @@
                 <header class="detail-head">
                   <div class="detail-head__copy">
                     <div class="detail-eyebrow">
-                      <span class="type-tag">{{ currentAsset.serverAsset ? inventoryCategoryLabel(currentAsset) : categoryLabel(currentAsset.category) }}</span>
+                      <span class="type-tag type-tag--plain">{{ currentAsset.serverAsset ? inventoryCategoryLabel(currentAsset) : categoryLabel(currentAsset.category) }}</span>
                       <span class="status-pill" :class="'status--' + currentAsset.statusTone">{{ currentAsset.status }}</span>
                       <span v-if="currentAsset.retired" class="chip chip--muted">{{ $t('ui.asset.detail.retired_chip') }}</span>
                     </div>
@@ -1704,16 +1688,19 @@
                         <span>{{ currentAsset.brand }} {{ currentAsset.model }}</span>
                         <span aria-hidden="true">·</span>
                       </template>
-                      <span class="mono">{{ currentAsset.id }}</span>
-                      <span aria-hidden="true">·</span>
                       <span class="mono">{{ currentAsset.code }}</span>
                     </p>
                   </div>
-                  <div class="detail-head__actions">
+                  <div class="detail-head__actions" style="flex-wrap: wrap">
                     <extension-asset-actions v-if="currentAsset && currentAsset.id" :app="$root" :asset="currentAsset"></extension-asset-actions>
                     <composition-slot :app="$root" target="asset.action.edit" :permitted="can('assets.edit') && !currentAsset.retired" :context="{ asset: currentAsset }"><button v-if="can('assets.edit') && !currentAsset.retired" type="button" class="btn btn--primary" data-od-id="edit-asset" @click="openAssetEdit(currentAsset)">
                       <app-icon name="pencil"></app-icon> {{ $t('ui.asset.detail.edit') }}
                     </button></composition-slot>
+                    <details class="detail-more" style="flex-basis:100%" @keydown.esc="$event.currentTarget.open=false">
+                      <summary class="btn btn--secondary" data-od-id="asset-more-actions">
+                        <app-icon name="chevron-down"></app-icon> {{ $t('ui.asset.detail.more_actions') }}
+                      </summary>
+                      <div class="doc-inline detail-more__panel">
                     <composition-slot :app="$root" target="asset.action.assign" :permitted="serverAssetMode && can('assets.assign') && !currentAsset.retired && !currentAsset.archived" :context="{ asset: currentAsset }"><button v-if="serverAssetMode && can('assets.assign') && !currentAsset.retired && !currentAsset.archived" type="button" class="btn btn--secondary" data-od-id="assign-asset" @click="openAssignAsset(currentAsset)">
                       <app-icon name="user"></app-icon> {{ currentAsset.responsiblePersonId ? $t('ui.asset.detail.reassign') : $t('ui.asset.detail.assign') }}
                     </button></composition-slot>
@@ -1750,6 +1737,11 @@
                     <composition-slot :app="$root" target="asset.action.retire" :permitted="!inventoryLifecycleAllowed('retire', currentAsset)" :context="{ asset: currentAsset }"><button v-if="!inventoryLifecycleAllowed('retire', currentAsset)" type="button" class="btn btn--secondary" data-od-id="retire-asset" @click="openInventoryLifecycle(currentAsset, 'retire')">
                       <app-icon name="archive"></app-icon> {{ $t('ui.asset.detail.retire') }}
                     </button></composition-slot>
+                    <button v-if="serverAssetMode && can('assets.edit') && !currentAsset.retired" type="button" class="btn btn--secondary" data-od-id="remote-config" @click="openAssetConfig(currentAsset)">
+                      {{ $t('ui.asset.detail.remote_title') }}
+                    </button>
+                      </div>
+                    </details>
                   </div>
                 </header>
 
@@ -1777,7 +1769,7 @@
                     <div class="asset-showcase__foot">
                       <div>
                         <span class="eyebrow">{{ $t('ui.asset.detail.representation') }}</span>
-                        <strong id="showcase-title">{{ currentAsset.hasOwnImage ? $t('ui.asset.detail.own_image') : $t('ui.asset.detail.category_image') }}</strong>
+                        <strong id="showcase-title">{{ currentAsset.hasOwnImage ? $t('ui.asset.detail.own_image') : currentAsset.name }}</strong>
                       </div>
                       <span class="mono">{{ currentAsset.serverAsset ? inventoryCategoryLabel(currentAsset) : categoryLabel(currentAsset.category) }}</span>
                     </div>
@@ -1796,7 +1788,7 @@
                         <p class="eyebrow">{{ $t('ui.asset.detail.record') }}</p>
                         <h2 id="info-title">{{ $t('ui.asset.detail.info_title') }}</h2>
                       </div>
-                      <span v-if="!currentAsset.serverAsset" class="mono info-panel__meta">{{ $t('ui.asset.detail.events', { count: currentAsset.history.length }) }}</span>
+                      <span v-if="!currentAsset.serverAsset && currentAsset.history.length" class="mono info-panel__meta">{{ $t('ui.asset.detail.events', { count: currentAsset.history.length }) }}</span>
                     </header>
                     <div class="detail-groups">
                       <section class="detail-group" aria-labelledby="detail-group-identification">
@@ -1804,17 +1796,16 @@
                           <h3 id="detail-group-identification">{{ $t('ui.asset.detail.group_identification') }}</h3>
                         </div>
                         <dl class="field-grid">
-                          <div class="detail-field detail-field--wide"><dt>{{ $t('ui.asset.common.name') }}</dt><dd>{{ currentAsset.name }}</dd></div>
-                          <div class="detail-field">
+                          <div class="detail-field detail-field--wide">
                             <dt>{{ $t('ui.asset.common.permanent_id') }}</dt>
-                            <dd class="detail-copy">
-                              <span class="mono">{{ currentAsset.id }}</span>
-                              <button type="button" class="copy-button" :title="$t('ui.asset.detail.copy_permanent')" :aria-label="$t('ui.asset.detail.copy_permanent_aria', { name: currentAsset.name })" @click="copyText(currentAsset.id, $t('ui.asset.detail.permanent_copied'))">
+                            <dd class="detail-copy" :data-id="currentAsset.id">
+                              <span class="mono" :title="currentAsset.id">{{ currentAsset.id }}</span>
+                              <button v-if="currentAsset.id" type="button" class="copy-button" :title="$t('ui.asset.detail.copy_permanent')" :aria-label="$t('ui.asset.detail.copy_permanent_aria', { name: currentAsset.name })" @click="copyText(currentAsset.id, $t('ui.asset.detail.permanent_copied'))">
                                 <app-icon name="copy"></app-icon>
                               </button>
                             </dd>
                           </div>
-                          <div class="detail-field">
+                          <div class="detail-field detail-field--wide">
                             <dt>{{ $t('ui.asset.common.quick_code') }}</dt>
                             <dd class="detail-copy">
                               <span class="mono">{{ currentAsset.code }}</span>
@@ -1824,7 +1815,6 @@
                             </dd>
                           </div>
                           <div class="detail-field"><dt>{{ $t('ui.asset.common.category') }}</dt><dd>{{ currentAsset.serverAsset ? inventoryCategoryLabel(currentAsset) : categoryLabel(currentAsset.category) }}</dd></div>
-                          <div class="detail-field"><dt>{{ $t('ui.asset.detail.type') }}</dt><dd>{{ currentAsset.type }}</dd></div>
                           <div class="detail-field"><dt>{{ $t('ui.asset.common.brand') }}</dt><dd>{{ currentAsset.brand || '—' }}</dd></div>
                           <div class="detail-field"><dt>{{ $t('ui.asset.common.model') }}</dt><dd>{{ currentAsset.model || '—' }}</dd></div>
                           <div class="detail-field"><dt>{{ $t('ui.asset.common.serial') }}</dt><dd class="mono">{{ currentAsset.serial || '—' }}</dd></div>
@@ -1899,7 +1889,7 @@
                         </div>
                         <dl class="field-grid">
                           <div v-for="field in (serverAssetMode ? inventoryTechnicalFields(currentAsset.category) : assetTechFields(currentAsset.category))" :key="field.key" class="detail-field">
-                            <dt>{{ field.label }}</dt>
+                            <dt>{{ inventoryFieldLabel(field) }}</dt>
                             <dd>{{ serverAssetMode ? inventoryFieldValue(currentAsset, field) : assetFieldValue(currentAsset, field) }}</dd>
                           </div>
                         </dl>
@@ -1916,7 +1906,7 @@
                     </div>
                   </section>
 
-                  <section v-if="can('assets.view') && (assetHasRemote(currentAsset) || can('assets.edit'))" class="remote-panel" aria-labelledby="remote-title">
+                  <section v-if="can('assets.view') && assetHasRemote(currentAsset)" class="remote-panel" aria-labelledby="remote-title">
                     <header class="panel-head panel-head--remote">
                       <div>
                         <p class="eyebrow">{{ $t('ui.asset.detail.connectivity') }}</p>
@@ -1947,7 +1937,7 @@
                           <div><dt>{{ $t('ui.asset.detail.platform') }}</dt><dd class="mono truncate" :title="settings.anydeskUrl">{{ settings.anydeskUrl }}</dd></div>
                         </dl>
                         <div class="remote-card__actions">
-                          <button v-if="can('assets.remote')" type="button" class="btn btn--primary btn--small" @click="openRemote(currentAsset, 'anydesk')">
+                          <button v-if="can('assets.remote')" type="button" class="btn btn--primary btn--small" @click="openAnyDesk(currentAsset)">
                             <app-icon name="arrow-up-right"></app-icon> {{ $t('ui.asset.detail.open_access') }}
                           </button>
                           <button v-if="can('assets.edit')" type="button" class="btn btn--ghost btn--small" @click="openAssetConfig(currentAsset)">{{ $t('ui.asset.detail.edit') }}</button>
@@ -1982,24 +1972,25 @@
                     </div>
                   </section>
 
-                  <composition-slot :app="$root" target="asset.panel.warranty" :permitted="can('assets.view')" :context="{ asset: currentAsset }"><asset-warranty-panel v-if="can('assets.view')" :asset="currentAsset" :app="$root"></asset-warranty-panel></composition-slot>
-                  <composition-slot :app="$root" target="asset.panel.attachments" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><phase6-attachments v-if="serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></phase6-attachments></composition-slot>
-                  <composition-slot :app="$root" target="asset.panel.qr" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><asset-qr-panel v-if="serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></asset-qr-panel></composition-slot>
+                  <div id="asset-panels-sentinel" aria-hidden="true"></div>
+                  <composition-slot :app="$root" target="asset.panel.warranty" :permitted="can('assets.view')" :context="{ asset: currentAsset }"><asset-warranty-panel v-if="detailPanelsVisible && can('assets.view')" :asset="currentAsset" :app="$root"></asset-warranty-panel></composition-slot>
+                  <composition-slot :app="$root" target="asset.panel.attachments" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><phase6-attachments v-if="detailPanelsVisible && serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></phase6-attachments></composition-slot>
+                  <composition-slot :app="$root" target="asset.panel.qr" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><asset-qr-panel v-if="detailPanelsVisible && serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></asset-qr-panel></composition-slot>
 
                   <composition-slot :app="$root" target="asset.panel.relations" :permitted="can('assets.view') && (!serverAssetMode || serverOrganizationMode)" :context="{ asset: currentAsset }"><asset-relations v-if="!serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></asset-relations>
                   <organization-relations v-else-if="serverOrganizationMode && can('assets.view')" :asset="currentAsset" :app="$root"></organization-relations></composition-slot>
 
-                  <composition-slot :app="$root" target="asset.panel.maintenance" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><asset-maintenance-panel v-if="serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></asset-maintenance-panel></composition-slot>
-                  <composition-slot :app="$root" target="asset.panel.monitoring" :permitted="can('assets.view')" :context="{ asset: currentAsset }"><asset-monitoring-panel v-if="can('assets.view')" :asset="currentAsset" :app="$root"></asset-monitoring-panel></composition-slot>
-                  <extension-asset-panels :app="$root" :asset="currentAsset"></extension-asset-panels>
+                  <composition-slot :app="$root" target="asset.panel.maintenance" :permitted="serverAssetMode && can('assets.view')" :context="{ asset: currentAsset }"><asset-maintenance-panel v-if="detailPanelsVisible && serverAssetMode && can('assets.view')" :asset="currentAsset" :app="$root"></asset-maintenance-panel></composition-slot>
+                  <composition-slot :app="$root" target="asset.panel.monitoring" :permitted="can('assets.view')" :context="{ asset: currentAsset }"><asset-monitoring-panel v-if="detailPanelsVisible && can('assets.view')" :asset="currentAsset" :app="$root"></asset-monitoring-panel></composition-slot>
+                  <extension-asset-panels v-if="detailPanelsVisible" :app="$root" :asset="currentAsset"></extension-asset-panels>
 
-                  <composition-slot :app="$root" target="asset.panel.history" :permitted="serverAssetMode" :context="{ asset: currentAsset }"><section v-if="serverAssetMode" class="asset-history" aria-labelledby="server-history-title">
+                  <composition-slot :app="$root" target="asset.panel.history" :permitted="serverAssetMode" :context="{ asset: currentAsset }"><section v-if="detailPanelsVisible && serverAssetMode" class="asset-history" aria-labelledby="server-history-title">
                     <header class="panel-head">
                       <div>
                         <p class="eyebrow">{{ $t('ui.asset.detail.traceability') }}</p>
                         <h2 id="server-history-title">{{ $t('ui.asset.detail.history_title') }}</h2>
                       </div>
-                      <span class="mono info-panel__meta">{{ $t('ui.asset.detail.events', { count: inventoryHistory.total }) }}</span>
+                      <span v-if="!inventoryHistory.loading && inventoryHistory.total" class="mono info-panel__meta">{{ $t('ui.asset.detail.events', { count: inventoryHistory.total }) }}</span>
                     </header>
                     <p v-if="inventoryHistory.loading" class="config-note" role="status">{{ $t('ui.asset.detail.history_loading') }}</p>
                     <p v-else-if="inventoryHistory.error" class="field__error" role="alert">{{ inventoryHistory.error }}</p>
@@ -2012,20 +2003,12 @@
                             <span>{{ entry.actor || $t('ui.asset.detail.history_system') }}</span>
                             <span aria-hidden="true">·</span>
                             <span>{{ assetDateTime(entry.recordedAt || entry.createdAt) }}</span>
-                            <template v-if="entry.source">
-                              <span aria-hidden="true">·</span>
-                              <span>{{ $t('ui.asset.detail.history_source', { value: entry.source }) }}</span>
-                            </template>
-                            <template v-if="entry.entityType">
-                              <span aria-hidden="true">·</span>
-                              <span>{{ $t('ui.asset.detail.history_entity', { value: entry.entityType }) }}</span>
-                            </template>
                           </p>
                           <p v-if="entry.effectiveAt" class="cell-note">{{ $t('ui.asset.detail.history_effective', { value: assetDateTime(entry.effectiveAt) }) }}</p>
                           <p v-if="entry.reason" class="cell-note">{{ $t('ui.asset.detail.history_reason', { value: entry.reason }) }}</p>
                           <p v-if="entry.notes" class="cell-note">{{ $t('ui.asset.detail.history_notes', { value: entry.notes }) }}</p>
-                          <ul v-if="organizationHistoryChanges(entry).length" class="history-changes">
-                            <li v-for="change in organizationHistoryChanges(entry)" :key="change.key">
+                          <ul v-if="assetHistoryChanges(entry).length" class="history-changes">
+                            <li v-for="change in assetHistoryChanges(entry)" :key="change.key">
                               <span class="cell-note">{{ change.label }}:</span>
                               <span class="mono">{{ change.old }} → {{ change.new }}</span>
                             </li>
@@ -2048,22 +2031,18 @@
                         <p class="eyebrow">{{ $t('ui.asset.detail.lifecycle') }}</p>
                         <h2 id="operations-title">{{ $t('ui.asset.detail.conservation') }}</h2>
                       </div>
-                      <span class="chip chip--muted">{{ $t('ui.asset.detail.environment', { environment: inventoryEnvironmentLabel() }) }}</span>
                     </header>
                     <div class="operations-grid">
                       <article class="operations-card">
                         <h3>{{ $t('ui.asset.detail.archive_title') }}</h3>
                         <p>{{ $t('ui.asset.detail.archive_body') }}</p>
-                        <!-- Acciones principales: asset.action.archive se compone en la barra superior.
-                             Esta tarjeta comparte ocultación, pero no duplica sustituciones ni añadidos. -->
-                        <composition-slot :app="$root" target="asset.action.archive" :permitted="!inventoryLifecycleAllowed('archive', currentAsset)" :substitute="false" :context="{ asset: currentAsset }"><button v-if="!inventoryLifecycleAllowed('archive', currentAsset)" type="button" class="btn btn--secondary btn--small" @click="openInventoryLifecycle(currentAsset, 'archive')">{{ $t('ui.asset.detail.archive_button') }}</button></composition-slot>
-                        <composition-slot :app="$root" target="asset.action.restore" :permitted="serverAssetMode && !!inventoryLifecycleAllowed('archive', currentAsset) && !!inventoryLifecycleAllowed('restore', currentAsset)" :context="{ asset: currentAsset }"><button v-if="inventoryLifecycleAllowed('archive', currentAsset) && inventoryLifecycleAllowed('restore', currentAsset)" type="button" class="btn btn--secondary btn--small" @click="openInventoryLifecycle(currentAsset, 'restore')">{{ $t('ui.asset.detail.restore_button') }}</button></composition-slot>
+                        <composition-slot :app="$root" target="asset.action.restore" :permitted="serverAssetMode && !inventoryLifecycleAllowed('restore', currentAsset)" :context="{ asset: currentAsset }"><button v-if="!inventoryLifecycleAllowed('restore', currentAsset)" type="button" class="btn btn--secondary btn--small" @click="openInventoryLifecycle(currentAsset, 'restore')">{{ $t('ui.asset.detail.restore_button') }}</button></composition-slot>
                       </article>
                       <article class="operations-card operations-card--danger">
                         <h3>{{ $t('ui.asset.detail.purge_title') }}</h3>
-                        <p v-if="!inventoryPurgePolicy()">{{ $t('ui.asset.detail.purge_unknown') }}</p>
-                        <p v-else-if="inventoryPurgePolicy().environment === 'production'">{{ $t('ui.asset.detail.purge_production', { permission: inventoryPurgePolicy().permission }) }}</p>
-                        <p v-else>{{ $t('ui.asset.detail.purge_development') }}</p>
+                        <p v-if="!inventoryPurgePolicy() && $t('ui.asset.detail.purge_unknown')">{{ $t('ui.asset.detail.purge_unknown') }}</p>
+                        <p v-else-if="inventoryPurgePolicy() && inventoryPurgePolicy().environment === 'production'">{{ $t('ui.asset.detail.purge_production', { permission: inventoryPurgePolicy().permission }) }}</p>
+                        <p v-else-if="inventoryPurgePolicy() && $t('ui.asset.detail.purge_development')">{{ $t('ui.asset.detail.purge_development') }}</p>
                         <composition-slot :app="$root" target="asset.action.purge" :permitted="serverAssetMode && !inventoryLifecycleAllowed('purge', currentAsset)" :context="{ asset: currentAsset }"><button v-if="!inventoryLifecycleAllowed('purge', currentAsset)" type="button" class="btn btn--danger btn--small" data-od-id="delete-asset" @click="openInventoryLifecycle(currentAsset, 'purge')">
                           <app-icon name="trash"></app-icon> {{ $t('ui.asset.detail.delete_button') }}
                         </button>
@@ -2545,7 +2524,7 @@
                   :class="{ 'is-selected': assignDialog.selectedId === asset.id }" :aria-pressed="assignDialog.selectedId === asset.id"
                   @click="selectAssignAsset(asset.id)">
             <span class="assign-option__thumb"><img :src="assetImage(asset)" width="640" height="400" alt=""></span>
-            <span><strong>{{ asset.name }}</strong><small>{{ asset.id }} · {{ asset.type }} · {{ siteLabel(asset.site) }}</small></span>
+            <span><strong>{{ asset.name }}</strong><small>{{ asset.code || asset.quickCode || (asset.id || '').slice(0, 8) }} · {{ asset.type }} · {{ siteLabel(asset.site) }}</small></span>
             <app-icon v-if="assignDialog.selectedId === asset.id" name="check"></app-icon>
           </button>
           <p v-if="!assignAssets.length" class="assign-empty">{{ $t('ui.organization.config.empty_assets_search') }}</p>
@@ -2689,7 +2668,7 @@
             <input v-model="statusDialog.statusId" class="sr-only" type="radio" name="asset-status" :value="status.id" />
             <span class="status-dot" :class="'status-dot--' + status.tone"></span>
             <span class="status-choice__copy">
-              <strong>{{ status.label }}</strong>
+              <strong>{{ status.labelKey ? $t(status.labelKey) : status.label }}</strong>
               <small>{{ status.final ? $t('ui.asset.status_dialog.final_hint') : assetToneLabel(status.tone) }}</small>
             </span>
             <app-icon v-if="statusDialog.statusId === status.id" name="check"></app-icon>
@@ -2749,7 +2728,7 @@
     <modal-shell
       :open="deleteDialog.open"
       :eyebrow="$t('ui.asset.delete_dialog.eyebrow')"
-      :title="deleteAsset ? $t('ui.asset.delete_dialog.title', { id: deleteAsset.id }) : $t('ui.asset.delete_dialog.title_generic')"
+      :title="deleteAsset ? $t('ui.asset.delete_dialog.title', { id: deleteAsset.code || deleteAsset.name }) : $t('ui.asset.delete_dialog.title_generic')"
       @close="closeDeleteAsset()"
     >
       <form id="asset-delete-form" class="form-stack" novalidate @submit.prevent="confirmDeleteAsset()">
@@ -2760,7 +2739,7 @@
         <div v-if="deleteAsset" class="delete-identity">
           <span class="eyebrow">{{ $t('ui.asset.delete_dialog.selected') }}</span>
           <strong>{{ deleteAsset.name }}</strong>
-          <span class="mono">{{ deleteAsset.id }} · {{ deleteAsset.code }}</span>
+          <span class="mono">{{ deleteAsset.code }}</span>
         </div>
         <template v-if="deleteAssetIsProtected()">
           <div class="field">
@@ -2812,7 +2791,7 @@
         <div v-if="inventoryLifecycle.asset" class="delete-identity">
           <span class="eyebrow">{{ $t('ui.asset.delete_dialog.selected') }}</span>
           <strong>{{ inventoryLifecycle.asset.name }}</strong>
-          <span class="mono">{{ inventoryLifecycle.asset.id }}<template v-if="inventoryLifecycle.asset.quickCode"> · {{ inventoryLifecycle.asset.quickCode }}</template></span>
+          <span class="mono" v-if="inventoryLifecycle.asset.code || inventoryLifecycle.asset.quickCode">{{ inventoryLifecycle.asset.code || inventoryLifecycle.asset.quickCode }}</span>
         </div>
         <template v-if="inventoryLifecycle.kind === 'purge' && inventoryPurgePolicy() && inventoryPurgePolicy().typedIdRequired">
           <div class="field">
@@ -2858,6 +2837,16 @@
           </div>
           <p v-if="fieldDialogErrors.label" class="field__error">{{ fieldDialogErrors.label }}</p>
         </div>
+        <details v-if="fieldDialog.mode === 'create'" class="field-advanced">
+          <summary>{{ $t('ui.catalog.forms.bucket_advanced') }}</summary>
+          <div class="field">
+            <label for="asset-field-key">{{ $t('ui.catalog.field_dialog.key') }}</label>
+            <div class="input-shell">
+              <input id="asset-field-key" v-model="fieldDialog.key" type="text" maxlength="40" autocomplete="off">
+            </div>
+            <p class="field__hint">{{ $t('ui.catalog.field_dialog.key_hint') }}</p>
+          </div>
+        </details>
         <div class="form-grid">
           <div class="field">
             <label for="asset-field-type">{{ $t('ui.catalog.field_dialog.type') }}</label>

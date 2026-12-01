@@ -57,6 +57,7 @@
     down: { labelKey: 'ui.monitoring.status.down', tone: 'down', icon: 'x-circle' },
     unmonitored: { labelKey: 'ui.monitoring.status.unmonitored', tone: 'neutral', icon: 'minus' },
     no_data: { labelKey: 'ui.monitoring.status.no_data', tone: 'neutral', icon: 'clock' },
+    no_target: { labelKey: 'ui.monitoring.status.target_missing', tone: 'neutral', icon: 'plug' },
     unavailable: { labelKey: 'ui.monitoring.status.unavailable', tone: 'neutral', icon: 'plug' }
   });
   const SEVERITY_META = localizedMap({
@@ -164,16 +165,38 @@
   }
 
   function checkMeta(id) {
-    return CHECK_META[id] || { label: id ? String(id) : tr('ui.monitoring.check.generic'), icon: 'activity' };
+    return CHECK_META[id] || { label: tr('ui.monitoring.check.generic'), icon: 'activity' };
   }
 
   function reasonLabel(reason) {
     if (!reason) return '';
     if (reason === 'target_missing') return tr('ui.monitoring.reason.target_missing');
     if (reason === 'prometheus_unavailable') return tr('ui.monitoring.reason.prometheus_unavailable');
-    return String(reason);
+    // An unknown server code is withheld; a snake_case token never reaches the page.
+    return '';
   }
 
+  // The rule name is an integration identifier (`DemoInterfaceErrors`). The
+  // alert already carries a human sentence in its summary, so the visible title
+  // is that sentence with the demo qualifier removed; the identifier stays only
+  // in the technical detail of the alert page.
+  function humanAlertTitle(summary, description, alertName) {
+    let value = String(summary || description || '')
+      .replace(/\s+/g, ' ')
+      .replace(/\b(fictici[oa]s?|de demostración|de prueba|demo)\b/gi, '')
+      .replace(/\s+([,.;:])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[\s·:–—-]+/, '')
+      .trim();
+    if (value) return value.charAt(0).toLocaleUpperCase() + value.slice(1);
+    const words = String(alertName || '')
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    // A decomposed identifier is still an internal name; the fallback is a
+    // sentence the operator can act on instead of an English component name.
+    return tr('ui.monitoring.alert.fallback_title');
+  }
   function imageForCategory(category) {
     const source = (window.ASSET_DATA && window.ASSET_DATA.categories) || [];
     const match = source.find((item) => item.id === category || item.slug === category);
@@ -339,6 +362,7 @@
       id: text(data.id),
       fingerprint: text(data.fingerprint),
       alertName: text(data.alertName, 'Alerta'),
+      displayTitle: humanAlertTitle(text(data.summary), text(data.description), text(data.alertName)),
       severity,
       severityLabel: severityInfo.label,
       severityTone: severityInfo.tone,
@@ -1274,7 +1298,7 @@
     monitoringAvailabilityPoints() {
       return this.monitoringDevices
         .filter((row) => row.uptimePct !== null)
-        .map((row) => ({ at: '', label: row.asset.quickCode || row.asset.name, value: row.uptimePct }));
+        .map((row) => ({ at: '', label: row.asset.quickCode || row.asset.name, value: row.uptimePct, alerts: row.activeAlerts || 0 }));
     },
     monitoringLatencyPoints() {
       return this.monitoringDevices
@@ -1339,9 +1363,11 @@
     monitoringInboxError() { return this.monitoringApi ? this.monitoringApi.inbox.error : ''; },
     monitoringUnreadCount() {
       const api = this.monitoringApi;
-      if (!api) return 0;
-      if (api.inboxUnreadTotal !== null) return api.inboxUnreadTotal;
-      return api.inbox.items.filter((item) => item.unread).length;
+      // One number, one source: the unread total the server returns. Counting the
+      // items of a paged list made the badge say 2 before the count arrived and 6
+      // after, in the same view.
+      if (!api || api.inboxUnreadTotal === null) return 0;
+      return api.inboxUnreadTotal;
     },
     notificationConfig() { return this.monitoringApi && this.monitoringApi.notificationConfig.record ? this.monitoringApi.notificationConfig.record : null; },
     notificationConfigLoading() { return !!(this.monitoringApi && this.monitoringApi.notificationConfig.loading); },
@@ -1362,7 +1388,7 @@
   };
 
   window.AssetMonitoringApiMapping = {
-    statusMeta, severityMeta, alertStateMeta, checkMeta, reasonLabel, pointLabel,
+    statusMeta, severityMeta, alertStateMeta, checkMeta, reasonLabel, pointLabel, humanAlertTitle,
     mapAsset, mapDeviceRow, mapDeviceDetail, mapAlert, mapAlertEvent, mapAlertRow: alertRow,
     mapInboxItem, mapChannel, mapRule, mapMonitoringConfig, mapNotificationConfig
   };

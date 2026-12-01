@@ -13,6 +13,7 @@ function load(fetch) {
   const runtimeFetch = (url, init) => String(url).includes('/i18n/') ? Promise.resolve({ ok: false, status: 404, json: async () => ({}) }) : fetch(url, init);
   const window = {
     fetch: runtimeFetch,
+    localStorage: { getItem: (key) => (key === 'itsm.locale' ? 'es' : null), setItem() {}, removeItem() {} },
     AssetStore: { KEYS: {} },
     setTimeout: fn => { timers.set(++id, fn); return id; },
     clearTimeout: key => timers.delete(key),

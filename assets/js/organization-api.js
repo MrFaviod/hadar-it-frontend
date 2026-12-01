@@ -606,7 +606,8 @@
       return {
         organization: {
           people: pageState(),
-          peopleTotals: { total: 0, active: 0, loaded: false, error: '', epoch: nextEpoch() },
+          peopleTotals: { total: 0, active: 0, withAssets: null, loaded: false, error: '', epoch: nextEpoch() },
+          departmentPeopleCounts: {},
           departments: pageState(MAX_LIMIT),
           locations: pageState(MAX_LIMIT),
           tree: treeState(),
@@ -1033,6 +1034,17 @@
           if (epoch === page.epoch) page.loading = false;
         }
       },
+      async loadOrganizationDepartmentCounts() {
+        if (!this.organizationAvailable('people.view')) return false;
+        const departments = this.organization.departments.items.slice();
+        const results = await Promise.all(departments.map((department) => window.AssetAccess.request(this, '/people?limit=1&offset=0&departmentId=' + encodeURIComponent(department.id))
+          .then((payload) => [department.id, number(payload && payload.total, 0)], () => null)));
+        if (!this.authenticated) return false;
+        const counts = {};
+        results.forEach((entry) => { if (entry) counts[entry[0]] = entry[1]; });
+        this.organization.departmentPeopleCounts = counts;
+        return true;
+      },
       async loadOrganizationLocations(options) {
         const page = this.organization.locations;
         if (!this.organizationAvailable('assets.view')) {
@@ -1190,6 +1202,7 @@
           if (epoch !== totals.epoch || !this.authenticated) return false;
           totals.total = number(results[0] && results[0].total, 0);
           totals.active = number(results[1] && results[1].total, 0);
+          totals.withAssets = null;
           totals.loaded = true;
           return true;
         } catch (error) {
@@ -1238,6 +1251,9 @@
         if (page.offset <= 0) return false;
         return this.loadOrganizationPeople({ offset: Math.max(0, page.offset - page.limit) });
       },
+      organizationRateLimited(error) {
+        return !!error && (error.status === 429 || error.code === 'rate_limited' || error.code === 'too_many_requests');
+      },
       async loadOrganizationPerson(id) {
         const personId = text(id);
         if (!personId) return false;
@@ -1265,9 +1281,24 @@
           controller
         };
         try {
-          const payload = await window.AssetAccess.request(this, '/people/' + encodeURIComponent(personId), {
-            signal: controller ? controller.signal : undefined
-          });
+          let payload = null;
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            try {
+              payload = await window.AssetAccess.request(this, '/people/' + encodeURIComponent(personId), {
+                signal: controller ? controller.signal : undefined
+              });
+              break;
+            } catch (error) {
+              // The person route opens several panels at once; one silent retry
+              // absorbs the burst limit without showing a raw server sentence.
+              if (attempt === 0 && this.organizationRateLimited(error)) {
+                await new Promise((resolve) => setTimeout(resolve, 700));
+                if (epoch !== this.organization.personDetail.epoch || !this.authenticated) return false;
+                continue;
+              }
+              throw error;
+            }
+          }
           if (epoch !== this.organization.personDetail.epoch || !this.authenticated) return false;
           const person = mapPerson(payload);
           if (!person) throw new Error(tr('ui.organization.error.person_missing'));
@@ -1277,6 +1308,11 @@
           if (epoch !== this.organization.personDetail.epoch) return false;
           if (error && error.name === 'AbortError') return false;
           this.organization.personDetail.record = error && error.status === 404 ? null : this.organization.personDetail.record;
+          if (this.organizationRateLimited(error)) {
+            this.organization.personDetail.errorKey = 'ui.organization.error.person_rate_limited';
+            this.organization.personDetail.error = tr('ui.organization.error.person_rate_limited');
+            return false;
+          }
           this.organization.personDetail.errorKey = error && error.status === 404
             ? 'ui.organization.error.person_unavailable' : '';
           this.organization.personDetail.error = error && error.status === 404
@@ -2758,7 +2794,11 @@
         }
         if (next.name === 'config' && ['personas', 'sedes', 'mapas', 'relaciones'].indexOf(next.section) !== -1) {
           const tasks = [];
-          if (this.can('people.view')) tasks.push(this.loadOrganizationDepartments());
+          if (this.can('people.view')) {
+            tasks.push(next.section === 'personas'
+              ? this.loadOrganizationDepartments().then(() => this.loadOrganizationDepartmentCounts())
+              : this.loadOrganizationDepartments());
+          }
           if (this.can('assets.view')) tasks.push(this.loadOrganizationLocations());
           if (next.section === 'mapas' && this.can('assets.view')) {
             tasks.push(this.loadOrganizationTree({ depth: 4 }));
@@ -2948,7 +2988,13 @@
       },
       peopleWithAssetsCount() {
         if (!this.serverOrganizationMode) return window.AssetPeopleMethods.peopleWithAssetsCount.call(this);
-        return this.organization.peopleTotals.withAssets;
+        const withAssets = this.organization.peopleTotals.withAssets;
+        return typeof withAssets === 'number' ? withAssets : null;
+      },
+      departmentPeopleCount(id) {
+        if (!this.serverOrganizationMode) return window.AssetPeopleMethods.departmentPeopleCount.call(this, id);
+        const count = this.organization.departmentPeopleCounts[id];
+        return typeof count === 'number' ? count : null;
       },
       savePerson() {
         if (!this.serverOrganizationMode) return window.AssetPeopleMethods.savePerson.call(this);

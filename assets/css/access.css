@@ -84,7 +84,7 @@
 }
 
 .access-toolbar {
-  grid-template-columns: minmax(220px, 1fr) minmax(170px, 220px) minmax(160px, 200px) auto;
+  grid-template-columns: minmax(200px, 1fr) minmax(170px, 220px) minmax(180px, 230px) auto;
 }
 
 .access-toolbar .select-field,
@@ -242,7 +242,7 @@
 }
 
 .access-actions .quick-action {
-  min-height: 38px;
+  min-height: 40px;
 }
 
 .access-empty {
@@ -639,7 +639,23 @@
   display: grid;
   min-width: 0;
   flex: 1 1 auto;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 2px;
+}
+
+.role-row__copy > div {
+  grid-column: 1;
+}
+
+.role-row__copy > small {
+  grid-column: 1;
+}
+
+.role-row__copy > .text-button {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }
 
 .role-row__copy > div {
@@ -663,24 +679,39 @@
   display: inline-flex;
   align-items: center;
   min-height: 20px;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border: 1px solid var(--slate-200);
   border-radius: var(--radius-pill);
   background: var(--paper);
   color: var(--slate-600);
   font-family: var(--font-mono);
-  font-size: 8px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .security-form-foot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 12px;
   padding-top: 14px;
   border-top: 1px solid var(--slate-150);
+}
+
+/* Native select and inline actions must keep the app's 44px touch target. */
+.security-session .field select {
+  width: 100%;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--paper);
+  font-size: 1rem;
+}
+.security-card__head .btn,
+.role-row .text-button {
+  min-height: 44px;
 }
 
 .input-with-suffix {
@@ -853,7 +884,7 @@
   }
 
   .access-toolbar {
-    grid-template-columns: minmax(0, 1fr) minmax(160px, 200px) minmax(150px, 180px);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .access-toolbar .search-field {
@@ -1092,4 +1123,16 @@
   .input-with-suffix {
     transition: none;
   }
+}
+
+/* La vista ya cuelga del título Configuración: Seguridad es un encabezado de sección, no otro h1. */
+.access-security-head {
+  margin-bottom: 18px;
+}
+.access-security-head h2 {
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.2;
 }

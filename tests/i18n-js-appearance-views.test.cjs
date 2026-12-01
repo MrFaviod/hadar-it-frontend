@@ -36,31 +36,31 @@ test('appearance settings notices and labels follow the active locale', async ()
     const view = spanish.view;
     spanish.s.app.authenticated = false;
     view.select(spanish.s.app.appearance.presets[0]);
-    assert.equal(view.notice, 'Vista previa seleccionada. Pulsa Aplicar para cambiar la identidad global.');
+    assert.equal(view.notice, 'Vista previa lista. Pulsa Aplicar para usarla.');
     view.discard();
     assert.equal(view.notice, 'Cambios sin aplicar descartados.');
     view.duplicate();
-    assert.equal(view.notice, 'Copia guardada. Puedes editarla sin cambiar el preset original.');
+    assert.equal(view.notice, 'Copia guardada. Puedes editarla sin cambiar la apariencia original.');
     view.save();
-    assert.equal(view.notice, 'Preset guardado en la galería de esta sesión. No se ha aplicado.');
+    assert.equal(view.notice, 'Apariencia guardada en esta sesión. Todavía no se aplicó.');
     view.restore();
-    assert.equal(view.notice, 'Se ha restaurado la identidad original de Hadar IT.');
+    assert.equal(view.notice, 'Volviste al tema original de Hadar IT.');
     assert.deepEqual(Array.from(view.resourceKeys, (item) => item.label), [
-      'Logotipo principal', 'Variante para modo oscuro', 'Logotipo compacto', 'Favicon'
+      'Logotipo principal', 'Variante para modo oscuro', 'Logotipo compacto', 'Icono de pestaña'
     ]);
     spanish.s.c.ItsmI18n.setLocale('en');
     view.select(spanish.s.app.appearance.presets[0]);
-    assert.equal(view.notice, 'Preview selected. Press Apply to change the global identity.');
+    assert.equal(view.notice, 'Preview ready. Press Apply to use it.');
     view.discard();
     assert.equal(view.notice, 'Unsaved changes discarded.');
     view.duplicate();
-    assert.equal(view.notice, 'Copy saved. You can edit it without changing the original preset.');
+    assert.equal(view.notice, 'Copy saved. You can edit it without changing the original appearance.');
     view.save();
-    assert.equal(view.notice, 'Preset saved in this session gallery. It has not been applied.');
+    assert.equal(view.notice, 'Appearance saved for this session. It has not been applied yet.');
     view.restore();
-    assert.equal(view.notice, 'The original Hadar IT identity has been restored.');
+    assert.equal(view.notice, 'You are back on the original Hadar IT theme.');
     assert.deepEqual(Array.from(view.resourceKeys, (item) => item.label), [
-      'Primary logo', 'Dark mode variant', 'Compact logo', 'Favicon'
+      'Primary logo', 'Dark mode variant', 'Compact logo', 'Tab icon'
     ]);
   } finally {
     spanish.mounted.unmount();
@@ -121,18 +121,18 @@ test('appearance settings render mode, gallery and apply-bar copy from the catal
   await harness.settle();
   try {
     let text = textOf(mounted.root);
-    for (const spanish of ['Claro', 'Oscuro', 'Automático', 'Apariencia actualizada',
-      'La identidad genérica siempre estará disponible.', 'Principal', 'Resumen operativo', 'Todo, en su sitio']) {
+    for (const spanish of ['Claro', 'Oscuro', 'Automático', 'Sin cambios pendientes',
+      'El tema original sigue disponible.', 'Principal', 'Resumen operativo', 'Todo, en su sitio']) {
       assert.ok(text.includes(spanish), spanish + ' is missing from the Spanish settings view');
     }
     harness.c.ItsmI18n.setLocale('en');
     await harness.settle();
     text = textOf(mounted.root);
-    for (const english of ['Light', 'Dark', 'Automatic', 'Appearance up to date',
-      'The generic identity is always available.', 'Primary', 'Operational summary', 'Everything in place']) {
+    for (const english of ['Light', 'Dark', 'Automatic', 'No pending changes',
+      'The original theme stays available.', 'Primary', 'Operational summary', 'Everything in place']) {
       assert.ok(text.includes(english), english + ' is missing from the English settings view');
     }
-    assert.ok(!text.includes('Apariencia actualizada'), 'the Spanish apply-bar copy survived the locale switch');
+    assert.ok(!text.includes('Sin cambios pendientes'), 'the Spanish apply-bar copy survived the locale switch');
   } finally {
     mounted.unmount();
   }

@@ -79,7 +79,7 @@ test('the transfer settings section lists server profiles by kind and deletes on
   await view.remove(view.exportProfiles[0]);
   assert.deepEqual(calls.removed, ['custom-export']);
   assert.equal(app.phase6.profiles.items.length, 2);
-  assert.match(app.lastToast, /Exportación compacta» eliminado del servidor/);
+  assert.match(app.lastToast, /Perfil «Exportación compacta» eliminado/);
 
   // A predetermined profile is server-owned and cannot be deleted.
   assert.equal(await view.remove(view.importProfiles[0]), false);
@@ -87,8 +87,7 @@ test('the transfer settings section lists server profiles by kind and deletes on
 
   // Nothing in this section writes a browser preference any more.
   assert.equal(writes(), 0);
-  assert.match(view.savedNote, /se guardan en el servidor/);
-  assert.match(view.savedNote, /no guarda preferencias en el navegador/);
+  assert.equal(view.savedNote, '', 'the retired saved note is no longer painted');
 });
 
 test('the settings section never falls back to the browser profile catalog', async (t) => {
@@ -113,7 +112,7 @@ test('the settings section reports a failed server profile load instead of inven
   const view = mounted.instance;
 
   assert.equal(await view.refresh(), false);
-  assert.equal(view.error, 'No se pudieron cargar los perfiles del servidor.');
+  assert.equal(view.error, 'No se pudieron cargar los perfiles.');
   assert.deepEqual(plain(view.serverProfiles), []);
 });
 
@@ -138,7 +137,7 @@ test('the profile dialog filters server profiles by kind and reads metadata from
   await importsView.remove(importsView.profiles[1]);
   assert.deepEqual(calls.removed, ['custom-import']);
   assert.equal(app.phase6.profiles.items.length, 2);
-  assert.match(app.lastToast, /Inventario de sedes» eliminado del servidor/);
+  assert.match(app.lastToast, /Perfil «Inventario de sedes» eliminado/);
 
   // A built-in profile returns before touching the server.
   await importsView.remove(importsView.profiles[0]);

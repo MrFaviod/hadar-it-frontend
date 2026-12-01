@@ -45,11 +45,11 @@ function boot(storedLocale) {
 
 const KEY = 'ui.i18n.text_unavailable';
 
-test('a Spanish visitor downloads only the Spanish catalog at boot', async () => {
+test('a visitor without a preference downloads English and the Spanish source', async () => {
   const { api, requested } = boot(null);
   await api.ready;
-  assert.deepEqual(requested.sort(), ['es']);
-  assert.equal(api.i18n.global.t(KEY), readCatalog('es')[KEY]);
+  assert.deepEqual(requested.sort(), ['en', 'es']);
+  assert.equal(api.i18n.global.t(KEY), readCatalog('en')[KEY]);
 });
 
 test('an English visitor downloads English and the Spanish source it falls back to', async () => {
@@ -60,7 +60,7 @@ test('an English visitor downloads English and the Spanish source it falls back 
 });
 
 test('switching to English later downloads its catalog once and shows it', async () => {
-  const { api, requested } = boot(null);
+  const { api, requested } = boot('es');
   await api.ready;
   assert.equal(requested.includes('en'), false);
   api.setLocale('en', { persist: true });

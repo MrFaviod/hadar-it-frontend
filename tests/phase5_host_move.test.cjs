@@ -373,7 +373,7 @@ test('a rejected move keeps the dialog, the server answer and the existing host 
   // A self/current host is never pre-rejected by the client: the backend is the
   // final authority. The shared access layer renders its canonical message for
   // the server error code (`conflict`), which is what every write surface shows.
-  const message = 'La operación no se puede completar con el estado actual.';
+  const message = 'Otra persona modificó esto. Recarga y vuelve a intentarlo.';
   const { session, c, app, calls } = relationSession({
     onMove: () => failure('an asset cannot be hosted in itself', 409)
   });

@@ -482,7 +482,7 @@
                 <div class="form-grid">
                   <div v-for="field in techFields" :key="field.key" class="field" :class="{ 'field--inline': field.type === 'boolean', 'field--invalid': !!errors['technical.' + field.key] }">
                     <label :for="'asset-tech-' + field.key">
-                      {{ field.label }}<span v-if="field.unit" class="field__unit">({{ field.unit }})</span>
+                      {{ app.inventoryFieldLabel(field) }}<span v-if="field.unit" class="field__unit">({{ field.unit }})</span>
                       <span v-if="field.required" class="field__required" aria-hidden="true">*</span>
                     </label>
                     <label v-if="field.type === 'boolean'" class="switch">

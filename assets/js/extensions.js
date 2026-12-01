@@ -500,6 +500,16 @@
   async function load(vm, options) {
     if (!vm || !vm.authenticated || !window.AssetAccess || typeof window.AssetAccess.request !== 'function') return false;
     const state = ensureState(vm);
+    // The public demonstration disables extension management on the server;
+    // asking anyway only paints three console errors on every load.
+    if (vm.demoMode === true) {
+      state.items = [];
+      state.loading = false;
+      state.loaded = false;
+      state.error = '';
+      publishCatalog(vm);
+      return false;
+    }
     const identity = identityKey(vm);
     if (!(options && options.force) && state.loaded && state.identity === identity) return true;
     if (state.identity && state.identity !== identity) unloadAll(vm);
@@ -1027,7 +1037,7 @@
           eventsLabel = tr('ui.extensions.events.current', { cursor });
         }
         const sandboxLabel = sandbox.available === true
-          ? tr('ui.extensions.sandbox.available') + (Number.isInteger(sandbox.landlockAbi) ? tr('ui.extensions.sandbox.landlock', { abi: sandbox.landlockAbi }) : '')
+          ? tr('ui.extensions.sandbox.available')
           : sandbox.available === false
             ? tr('ui.extensions.sandbox.unavailable') + (text(sandbox.detail) ? tr('ui.extensions.sandbox.detail', { detail: text(sandbox.detail) }) : '')
             : tr('ui.extensions.review.unreported');
@@ -1435,7 +1445,7 @@
                 <div><dt>{{ $t('ui.extensions.candidate.submitted') }}</dt><dd>{{ detail.submittedBy || $t('ui.extensions.candidate.unknown_submitter') }} · {{ formatDate(detail.submittedAt) }}</dd></div>
                 <div><dt>{{ $t('ui.extensions.candidate.runtime') }}</dt><dd>{{ runtimeLabel(detail.manifest.runtime) }}</dd></div>
                 <div><dt>{{ $t('ui.extensions.candidate.storage') }}</dt><dd>{{ detail.manifest.storage && detail.manifest.storage.engine === 'sqlite' ? $t('ui.extensions.candidate.storage_sqlite') : $t('ui.extensions.candidate.storage_none') }}</dd></div>
-                <div><dt>{{ $t('ui.extensions.candidate.capabilities') }}</dt><dd>{{ (detail.manifest.capabilities || []).length ? (detail.manifest.capabilities || []).join(', ') : $t('ui.extensions.candidate.capabilities_none') }}</dd></div>
+                <div><dt>{{ $t('ui.extensions.candidate.capabilities') }}</dt><dd>{{ (detail.manifest.capabilities || []).length ? (detail.manifest.capabilities || []).map(capabilityLabel).join(', ') : $t('ui.extensions.candidate.capabilities_none') }}</dd></div>
                 <div><dt>{{ $t('ui.extensions.candidate.rollback') }}</dt><dd>{{ detail.rollbackCompatible ? $t('ui.extensions.candidate.rollback_compatible') : $t('ui.extensions.candidate.rollback_restore') }}</dd></div>
               </dl>
 
@@ -1448,18 +1458,18 @@
                   <li>{{ $t('ui.extensions.trust.server') }}</li>
                 </ul>
                 <ul v-if="(detail.manifest.capabilities || []).length" class="extension-checks">
-                  <li v-for="capability in detail.manifest.capabilities" :key="capability"><code>{{ capability }}</code> — {{ capabilityLabel(capability) }}</li>
+                  <li v-for="capability in detail.manifest.capabilities" :key="capability">{{ capabilityLabel(capability) }}</li>
                 </ul>
               </section>
 
               <section class="extension-block" aria-labelledby="extension-validation-title">
                 <h4 id="extension-validation-title">{{ $t('ui.extensions.validation.title') }}</h4>
                 <template v-if="detail.validation">
-                  <p>{{ $t('ui.extensions.validation.result') }} <strong>{{ validationStatusLabel(detail.validation.status) }}</strong> · {{ $t('ui.extensions.validation.digest_label') }} {{ shortDigest(detail.validation.digest) }} · {{ $t('ui.extensions.validation.container_label') }} {{ detail.validation.container && detail.validation.container.image || $t('ui.extensions.validation.unknown') }} · {{ $t('ui.extensions.validation.engine_label') }} {{ detail.validation.container && detail.validation.container.engine || $t('ui.extensions.validation.unknown') }}</p>
+                  <p>{{ $t('ui.extensions.validation.result') }} <strong>{{ validationStatusLabel(detail.validation.status) }}</strong></p>
                   <ul class="extension-checks">
                     <li v-for="check in detail.validation.checks" :key="check.name">
                       <span class="status-pill" :class="check.status === 'passed' ? 'status--ok' : 'status--down'">{{ check.status === 'passed' ? $t('ui.extensions.checks.passed') : $t('ui.extensions.checks.failed') }}</span>
-                      <span><strong>{{ check.name }}</strong> — {{ check.detail }}</span>
+                      <span><strong>{{ check.name }}</strong></span>
                     </li>
                   </ul>
                   <ul v-if="detail.validation.errors && detail.validation.errors.length" class="extension-errors" role="alert">

@@ -82,6 +82,9 @@
       actors() {
         return Engine.historyActors(this.history);
       },
+      actorOptions() {
+        return this.actors.map((name) => ({ value: name, label: this.displayActor(name) }));
+      },
       baseEntries() {
         return Engine.filterHistory(this.history, { query: this.query, filter: 'all', actor: this.actor });
       },
@@ -124,8 +127,21 @@
       meta(kind) {
         return kindMeta(kind);
       },
+      displayActor(raw, actorId) {
+        const name = String(raw || '').trim();
+        const users = (this.app && this.app.security && this.app.security.users) || [];
+        const match = (actorId && users.find((user) => user.id === actorId))
+          || users.find((user) => user.username === name)
+          || users.find((user) => user.id === name);
+        if (match) return match.name || match.username || '';
+        if (!name) return '';
+        if (name === this.$t('ui.operations.actor.system')) return name;
+        // A bare login with no person behind it is not a name a reader can use.
+        return /\s/.test(name) ? name : '';
+      },
       entryActor(entry) {
-        return entry.actor || this.$t('ui.operations.actor.system');
+        if (!entry || !entry.actor) return this.$t('ui.operations.actor.system');
+        return this.displayActor(entry.actor, entry.actorId);
       },
       hasDiff(entry) {
         return Array.isArray(entry.changes) && entry.changes.length > 0;
@@ -192,7 +208,7 @@
             <label class="sr-only" :for="'history-actor-' + asset.id">{{ $t('ui.operations.history.actor_filter') }}</label>
             <select :id="'history-actor-' + asset.id" v-model="actor">
               <option value="all">{{ $t('ui.operations.history.all_actors') }}</option>
-              <option v-for="name in actors" :key="name" :value="name">{{ name }}</option>
+              <option v-for="option in actorOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
             </select>
             <app-icon name="chevron-down"></app-icon>
           </div>
@@ -221,7 +237,7 @@
                     </div>
                   </dl>
                   <p class="timeline__meta">
-                    <span class="timeline__actor"><app-icon name="user"></app-icon>{{ entryActor(entry) }}</span>
+                    <span v-if="entryActor(entry)" class="timeline__actor"><app-icon name="user"></app-icon>{{ entryActor(entry) }}</span>
                     <span class="mono">{{ time(entry) }}</span>
                     <span v-if="effective(entry)" class="mono">{{ effective(entry) }}</span>
                     <span v-if="recorded(entry)" class="mono">{{ recorded(entry) }}</span>
@@ -421,7 +437,7 @@
               <span class="flow-context__icon"><app-icon :name="definition.icon"></app-icon></span>
               <div>
                 <strong>{{ asset.name }}</strong>
-                <span class="mono">{{ asset.code }} · {{ asset.id }}</span>
+                <span class="mono">{{ asset.code }}</span>
               </div>
               <span class="flow-context__meta">{{ currentSite }} · {{ currentLocation }}</span>
             </div>
@@ -655,7 +671,7 @@
             <p class="eyebrow">{{ $t('ui.operations.movements.eyebrow') }}</p>
             <h2 id="movements-title">{{ $t('ui.operations.movements.title') }}</h2>
           </div>
-          <span class="chip chip--muted mono">{{ asset.id }}</span>
+          <span class="chip chip--muted mono">{{ asset.code }}</span>
         </header>
         <p class="movements-lead">{{ $t('ui.operations.movements.lead') }}</p>
 
@@ -1138,7 +1154,7 @@
       },
       statusName(id) {
         const status = this.statusOptions.find((item) => item.id === id);
-        return status ? status.label : id;
+        return status ? status.label : this.$t('ui.operations.value.empty');
       },
       personName(id) {
         if (!bulkText(id)) return '';
@@ -1287,7 +1303,7 @@
                 <span class="bulk-asset__thumb"><img :src="imageOf(asset)" width="640" height="400" alt=""></span>
                 <span class="bulk-asset__copy">
                   <strong>{{ asset.name }}</strong>
-                  <span class="mono">{{ asset.code }} · {{ asset.id }}</span>
+                  <span class="mono">{{ asset.code }}</span>
                 </span>
                 <span class="bulk-asset__meta">{{ siteLabel(asset.site) }}</span>
                 <span class="status-pill" :class="'status--' + asset.statusTone">{{ asset.status }}</span>
@@ -1378,7 +1394,7 @@
               <div v-for="row in rows" :key="row.asset.id" class="bulk-preview__row" :class="{ 'is-skipped': row.skipped }">
                 <div class="bulk-preview__asset">
                   <strong>{{ row.asset.name }}</strong>
-                  <span class="mono">{{ row.asset.code }} · {{ row.asset.id }}</span>
+                  <span class="mono">{{ row.asset.code }}</span>
                 </div>
                 <div class="bulk-preview__changes">
                   <p v-for="(change, index) in row.changes" :key="'pc-' + index">{{ change.label }}: <span class="review-old">{{ change.before }}</span> → <span class="review-new">{{ change.after }}</span></p>

@@ -51,3 +51,23 @@ test('the label vocabulary renders both locales through the runtime', async () =
   await switchTo(s, 'es');
   assert.equal(engine.publicFieldOf('name').label, 'Nombre', 'the Spanish label returns after the switch');
 });
+
+test('sheet count includes the leading offset and never adds a page for 16 labels on a 24-cell sheet', () => {
+  const engine = engineWithoutRuntime();
+  const a4 = { formatId: 'a4-24', columns: 3, rows: 8, offset: 0 };
+  assert.equal(engine.estimatedPages(16, a4), 1, '16 labels fit one A4 sheet');
+  assert.equal(engine.estimatedPages(24, a4), 1);
+  assert.equal(engine.estimatedPages(25, a4), 2);
+  assert.equal(engine.estimatedPages(16, { ...a4, offset: 10 }), 2, 'offset 10 pushes 16 labels onto a second sheet');
+  assert.equal(engine.estimatedPages(0, a4), 0);
+});
+
+test('the rendered preview is the authority on sheet count', () => {
+  const engine = engineWithoutRuntime();
+  const one = '<div class="label-sheet"><div class="label-page">x</div></div>';
+  const two = '<div class="label-page">a</div><section class="label-page">b</section>';
+  assert.equal(engine.previewPageCount(one), 1);
+  assert.equal(engine.previewPageCount(two), 2);
+  assert.equal(engine.previewPageCount(''), 0);
+  assert.equal(engine.previewPageCount(null), 0);
+});

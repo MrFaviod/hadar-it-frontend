@@ -30,6 +30,20 @@
     prometheus_not_configured: 'ui.monitoring.reason.prometheus_not_configured'
   };
 
+  // One classification per asset. `Sin destino` is not `Sin datos`: nobody is
+  // collecting that asset, so the table prints its own state and every counter
+  // on the page — cards, chart caption, unread list, filters — counts the same
+  // word the table shows. An active alert raises a reading to degraded, except
+  // when there is no check at all: an unchecked asset stays unchecked.
+  const UNREAD_STATES = ['no_target', 'no_data', 'unmonitored', 'unavailable'];
+  function assetState(row, alerted) {
+    if (!row) return 'no_data';
+    if (row.reason === 'target_missing') return 'no_target';
+    const status = row.status || 'no_data';
+    if (status === 'unmonitored' || !alerted || !alerted.has(row.assetId)) return status;
+    return status === 'down' ? 'down' : 'degraded';
+  }
+
   // Category labels belong to the server-owned inventory catalog. Prototype
   // configuration (`app.categories`) only applies while the installation has no
   // server at all; the owner itself returns the bounded fallback ([] when a
@@ -63,6 +77,49 @@
     return parts
       .map((part) => (part.length > 3 ? part.charAt(0).toUpperCase() + part.slice(1) : part))
       .join(' ');
+  }
+
+  // Event and alert sources arrive as integration identifiers. Only the ones
+  // that own a catalog label are shown; the rest are withheld.
+  const SOURCE_KEYS = {
+    alertmanager: 'ui.monitoring.source.alertmanager',
+    prometheus: 'ui.monitoring.source.prometheus'
+  };
+
+  function sourceLabel(source) {
+    const key = SOURCE_KEYS[String(source || '').toLowerCase()];
+    return key ? tr(key) : '';
+  }
+
+  // Inbox items are titled by the server as "<rule name> — <asset label>". The
+  // rule name is an integration identifier (e.g. `DemoInterfaceErrors`), so the
+  // visible title is the human sentence from the notice body, via the same
+  // helper the alert pages use. Without a body, the asset label is shown.
+  function notificationTitle(item, app) {
+    const raw = String((item && item.title) || '').trim();
+    const separator = raw.lastIndexOf(' — ');
+    const ruleName = separator > 0 ? raw.slice(0, separator).trim() : '';
+    const tail = separator > 0 ? raw.slice(separator + 3).trim() : raw;
+    const body = String((item && item.body) || '').trim();
+    if (body && Mapping.humanAlertTitle) {
+      const human = Mapping.humanAlertTitle(body, '', ruleName);
+      if (human) return human;
+    }
+    const clean = tail
+      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/ig, '')
+      .replace(/[\s·—-]+$/, '')
+      .trim();
+    if (clean && clean !== ruleName) return clean;
+    return assetNameOf(item, app) || (Mapping.humanAlertTitle ? Mapping.humanAlertTitle('', '', '') : '');
+  }
+
+  function assetNameOf(item, app) {
+    if (!item || !item.assetId) return '';
+    const list = (app && app.monitoringAssets) || [];
+    const found = list.find((asset) => asset && asset.id === item.assetId);
+    const name = String((found && found.name) || '').trim();
+    if (!name || /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(name)) return '';
+    return name;
   }
 
   // Override keys come from the API payload; each one owns a catalog label so
@@ -100,6 +157,17 @@
     return key ? tr(key) : '';
   }
 
+  // One lifecycle word per alert. The server keeps acknowledging as a separate
+  // fact and the timeline still records it, but a page never prints `Activa` and
+  // `Reconocida` side by side: someone saw this alert, so that is what it says.
+  function alertStateDisplay(alert) {
+    if (!alert) return '—';
+    // One closing word in the badge and in the timeline: the alert is resolved.
+    if (alert.state === 'resolved') return tr('ui.monitoring.alert_state.resolved');
+    if (alert.state === 'firing') return alert.acknowledged ? tr('ui.monitoring.alert_state.seen') : tr('ui.monitoring.alert_state.active');
+    return Mapping.alertStateMeta(alert.state).label;
+  }
+
   // A linked incident carries the canonical lifecycle code; the catalog owns
   // its label so the metric hint never paints a snake_case status.
   const INCIDENT_STATE_KEYS = {
@@ -114,6 +182,17 @@
     return key ? tr(key) : '';
   }
 
+  // One chart point per device/period; if every value is the same the chart
+  // would draw a flat line and claim a comparison that does not exist.
+  function hasVariation(points) {
+    const values = new Set();
+    (points || []).forEach((point) => {
+      const value = Number(point && point.value);
+      if (Number.isFinite(value)) values.add(Math.round(value * 100));
+    });
+    return values.size > 1;
+  }
+
   function fmtDay(iso) {
     if (!iso) return '—';
     return window.ItsmI18n.formatDate(iso, { day: '2-digit', month: 'short' });
@@ -121,12 +200,60 @@
 
   function fmtDateTime(iso) {
     if (!iso) return '—';
-    return window.ItsmI18n.formatDate(iso, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+    // Day and clock are formatted apart: some Intl builds insert a space
+    // before the comma when both are bundled ("27 nov , 23:30"), and the
+    // separator belongs to the app, not to the locale.
+    const day = fmtDay(iso);
+    const clock = fmtClock(iso);
+    if (!day || !clock || day === '—' || clock === '—') return '—';
+    return day + ', ' + clock;
   }
 
   function fmtClock(iso) {
     if (!iso) return '—';
     return window.ItsmI18n.formatDate(iso, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // The directory names an asset "Cámara recepción · DEMO" and the row already
+  // prints the site token in its meta line; the trailing token is not part of
+  // the name. The site field itself can be "Campus Norte · DEMO", so the token
+  // is its last segment.
+  function displayAssetName(asset) {
+    const name = String((asset && asset.name) || '');
+    const site = String((asset && asset.site) || '').trim();
+    const token = site.split(' · ').pop().trim();
+    if (token && name.toLowerCase().endsWith(' · ' + token.toLowerCase())) {
+      return name.slice(0, -(token.length + 3));
+    }
+    // DEMO-101/102 arrive with an empty site ("Sin sede"), so the site token
+    // above cannot match; the directory still appends the demo root site to
+    // their names. The quick code already carries the demo identity.
+    if (/ · demo$/i.test(name)) return name.slice(0, -7);
+    return name;
+  }
+
+  // The site field is a path ("Campus Norte · DEMO"); the root demo site adds
+  // nothing to a row that already prints its quick code, and the trailing token
+  // is what wrapped onto a line of its own at 1280.
+  function displaySiteName(asset) {
+    const site = String((asset && asset.site) || '').trim();
+    const clean = site.replace(/ · demo$/i, '');
+    // A site called exactly "DEMO" is the root, not a missing site: keep it
+    // rather than letting the table print "Sin sede".
+    return clean || site;
+  }
+
+  // Timeline entries can land in the same minute; the seconds keep two events
+  // distinguishable without changing the day-level formatting elsewhere. The day
+  // and the clock are formatted apart: some Intl builds insert a space before the
+  // comma when seconds join a date bundle ("27 nov , 22:30:43"), and the
+  // separator here is owned by the app.
+  function fmtExact(iso) {
+    if (!iso) return '—';
+    const day = window.ItsmI18n.formatDate(iso, { day: '2-digit', month: 'short' });
+    const clock = window.ItsmI18n.formatDate(iso, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (!day || !clock) return '—';
+    return day + ', ' + clock;
   }
 
   function rel(iso) {
@@ -142,6 +269,24 @@
     const days = Math.round(hours / 24);
     if (days < 30) return tr('ui.monitoring.rel.days', { count: days });
     return fmtDay(iso);
+  }
+
+  // One clock for every alert list. A relative phrase is recomputed on each
+  // render, so the same alert read "hace 8 min" on one page and "hace 9 min" on
+  // the next; the instant does not move. The day is added only when it is not
+  // today, which keeps "12:34" unambiguous without repeating the date.
+  function alertClock(iso) {
+    if (!iso) return tr('ui.monitoring.rel.none');
+    const date = new Date(iso);
+    if (!Number.isFinite(date.getTime())) return tr('ui.monitoring.rel.none');
+    const now = new Date();
+    const sameDay = date.getFullYear() === now.getFullYear()
+      && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+    if (sameDay) return window.ItsmI18n.formatDate(iso, { hour: '2-digit', minute: '2-digit' });
+    const day = fmtDay(iso);
+    const clock = fmtClock(iso);
+    if (day === '—' || clock === '—') return tr('ui.monitoring.rel.none');
+    return day + ', ' + clock;
   }
 
   function fmtNumber(value, unit) {
@@ -195,6 +340,7 @@
       min: { type: Number, default: null },
       max: { type: Number, default: null },
       label: { type: String, required: true },
+      note: { type: String, default: '' },
       zeroBase: { type: Boolean, default: false }
     },
     data() {
@@ -271,7 +417,7 @@
     template: `
       <figure class="mon-chart" :class="'mon-chart--' + tone">
         <figcaption class="mon-chart__head">
-          <span class="mon-chart__label">{{ label }}</span>
+          <span class="mon-chart__label">{{ label }}<small v-if="note" class="mon-chart__note">{{ note }}</small></span>
           <span v-if="summary" class="mon-chart__stats mono">
             <span>{{ $t('ui.monitoring.chart.min') }} {{ tickLabel(summary.min) }}</span>
             <span>{{ $t('ui.monitoring.chart.avg') }} {{ tickLabel(summary.avg) }}</span>
@@ -329,9 +475,11 @@
   };
 
   Views.MonStatusPill = {
-    props: { status: { type: String, required: true } },
+    props: { status: { type: String, required: true }, label: { type: String, default: '' } },
     computed: {
-      meta() { return Mapping.statusMeta(this.status); }
+      // The cause can be more precise than the generic status: a device with no
+      // target is `sin destino`, not simply `sin datos`.
+      meta() { const meta = Mapping.statusMeta(this.status); return this.label ? Object.assign({}, meta, { label: this.label }) : meta; }
     },
     template: `
       <span class="mon-pill" :class="'mon-pill--' + meta.tone">
@@ -365,32 +513,40 @@
       open: { type: Boolean, default: false },
       alert: { type: Object, default: null },
       assetId: { type: String, default: '' },
+      assetName: { type: String, default: '' },
       app: { type: Object, required: true }
     },
     emits: ['close', 'saved'],
     data() {
-      return { hours: 4, reason: '', busy: false, error: '' };
+      return { choice: '4', customHours: 4, reason: '', busy: false, error: '' };
     },
     watch: {
       open(value) {
         if (!value) return;
-        this.hours = 4;
+        this.choice = '4';
+        this.customHours = 4;
         this.reason = '';
         this.busy = false;
         this.error = '';
       }
     },
     computed: {
+      hours() {
+        return this.choice === 'custom' ? Number(this.customHours) : Number(this.choice);
+      },
       targetLabel() {
         if (this.alert) return this.alert.quickCode || this.alert.assetName || tr('ui.monitoring.silence.target_alert');
-        return this.assetId
-          ? tr('ui.monitoring.silence.target_asset', { asset: this.assetId })
-          : tr('ui.monitoring.silence.target_resource');
+        if (this.assetName) return tr('ui.monitoring.silence.target_asset', { asset: this.assetName });
+        return tr('ui.monitoring.silence.target_resource');
       }
     },
     methods: {
       async submit() {
         if (this.busy) return;
+        if (!this.hours || this.hours < 1) {
+          this.error = tr('ui.monitoring.silence.error_hours');
+          return;
+        }
         this.busy = true;
         this.error = '';
         const options = { hours: this.hours, comment: this.reason };
@@ -414,15 +570,19 @@
           <label class="field">
             <span class="field__label">{{ $t('ui.monitoring.silence.duration') }}</span>
             <span class="select-field">
-              <select v-model.number="hours">
-                <option :value="1">{{ $t('ui.monitoring.silence.hours_1') }}</option>
-                <option :value="4">{{ $t('ui.monitoring.silence.hours_4') }}</option>
-                <option :value="8">{{ $t('ui.monitoring.silence.hours_8') }}</option>
-                <option :value="12">{{ $t('ui.monitoring.silence.hours_12') }}</option>
-                <option :value="24">{{ $t('ui.monitoring.silence.hours_24') }}</option>
-                <option :value="72">{{ $t('ui.monitoring.silence.hours_72') }}</option>
+              <select v-model="choice">
+                <option value="1">{{ $t('ui.monitoring.silence.hours_1') }}</option>
+                <option value="4">{{ $t('ui.monitoring.silence.hours_4') }}</option>
+                <option value="8">{{ $t('ui.monitoring.silence.hours_8') }}</option>
+                <option value="24">{{ $t('ui.monitoring.silence.hours_24') }}</option>
+                <option value="168">{{ $t('ui.monitoring.silence.hours_168') }}</option>
+                <option value="custom">{{ $t('ui.monitoring.silence.custom') }}</option>
               </select>
             </span>
+          </label>
+          <label v-if="choice === 'custom'" class="field">
+            <span class="field__label">{{ $t('ui.monitoring.silence.custom_hours') }}</span>
+            <input v-model.number="customHours" type="number" min="1" max="720" inputmode="numeric">
           </label>
           <label class="field">
             <span class="field__label">{{ $t('ui.monitoring.silence.reason') }}</span>
@@ -519,7 +679,7 @@
               <select v-model="incidentId">
                 <option value="">{{ $t('ui.monitoring.convert.create_new') }}</option>
                 <option v-for="incident in incidents" :key="incident.id" :value="incident.id">
-                  {{ incident.code || incident.id }} · {{ incident.title || incident.summary || $t('ui.monitoring.convert.untitled') }}
+                  {{ incident.title || incident.summary || $t('ui.monitoring.convert.untitled') }}
                 </option>
               </select>
             </span>
@@ -576,7 +736,11 @@
         deviceFilters: { query: '', category: 'all', site: 'all', status: 'all' },
         dialogs: { silence: false, convert: false },
         activeAlert: null,
-        alertLoading: false
+        alertLoading: false,
+        narrow: false,
+        showFilters: false,
+        mediaQuery: null,
+        mediaListener: null
       };
     },
     async mounted() {
@@ -584,22 +748,89 @@
       // its owner to load keeps a single canonical source for them.
       const task = ensureCategoryCatalog(this.app);
       if (task) await task;
+      this.mediaQuery = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null;
+      if (this.mediaQuery) {
+        this.narrow = this.mediaQuery.matches;
+        this.mediaListener = (event) => { this.narrow = event.matches; };
+        if (this.mediaQuery.addEventListener) this.mediaQuery.addEventListener('change', this.mediaListener);
+      }
+    },
+    beforeUnmount() {
+      if (this.mediaQuery && this.mediaListener && this.mediaQuery.removeEventListener) {
+        this.mediaQuery.removeEventListener('change', this.mediaListener);
+      }
     },
     computed: {
       monitoring() { return this.app.monitoring; },
       rows() { return this.app.monitoringDevices; },
       stats() { return this.app.monitoringStats; },
       statusCards() {
-        const stats = this.stats;
+        const stats = this.cardCounts;
+        // The fourth card answers one question — do we have a reading? — so its
+        // number is every device without one. The three causes stay visible in
+        // the hint, and their sum is exactly the card value.
+        const unread = stats.noTarget + stats.noData + stats.unmonitored + stats.unavailable;
+        // A zero state is not a state: `Caídos 0` took the place of a real count.
+        const alertedDegraded = this.rows.filter((row) => this.displayStatus(row) === 'degraded'
+          && this.alertedAssets.has(row.assetId)).length;
+        const parts = [];
+        // The hint splits the card by the state the table prints, so 3 + 2 + 8
+        // is 13 in both places.
+        if (stats.noData) parts.push(tr('ui.monitoring.card.part_no_data', { count: stats.noData }));
+        if (stats.noTarget) parts.push(tr('ui.monitoring.card.part_no_target', { count: stats.noTarget }));
+        if (stats.unmonitored) parts.push(tr('ui.monitoring.card.part_unmonitored', { count: stats.unmonitored }));
+        if (stats.unavailable) parts.push(tr('ui.monitoring.card.part_unavailable', { count: stats.unavailable }));
         return [
-          { id: 'up', label: tr('ui.monitoring.card.up'), value: stats.up, hint: tr('ui.monitoring.card.up_hint'), tone: 'ok', icon: 'check' },
-          { id: 'down', label: tr('ui.monitoring.card.down'), value: stats.down, hint: tr('ui.monitoring.card.down_hint'), tone: 'down', icon: 'x-circle' },
-          { id: 'degraded', label: tr('ui.monitoring.card.degraded'), value: stats.degraded, hint: tr('ui.monitoring.card.degraded_hint'), tone: 'warn', icon: 'alert' },
-          { id: 'unmonitored', label: tr('ui.monitoring.status.unmonitored'), value: stats.unmonitored, hint: tr('ui.monitoring.card.unmonitored_hint', { noData: stats.noData, unavailable: stats.unavailable }), tone: 'neutral', icon: 'minus' }
-        ];
+          { id: 'up', label: tr('ui.monitoring.card.up'), value: stats.up, hint: '', tone: 'ok', icon: 'check' },
+          { id: 'down', label: tr('ui.monitoring.card.down'), value: stats.down, hint: '', tone: stats.down ? 'down' : 'neutral', icon: 'x-circle' },
+          // Degraded is derived from an active alert; the card names that cause
+          // so it does not contradict the alert list below.
+          { id: 'degraded', label: tr('ui.monitoring.card.degraded'), value: stats.degraded, hint: alertedDegraded ? tr('ui.monitoring.card.part_alert', { count: alertedDegraded }) : '', tone: stats.degraded ? 'warn' : 'neutral', icon: 'alert' },
+          { id: 'unread', label: tr('ui.monitoring.card.unread'), value: unread, hint: parts.join(' · '), tone: 'neutral', icon: 'minus' }
+        ].filter((card) => card.id !== 'down' || card.value > 0);
       },
-      availabilityPoints() { return this.app.monitoringAvailabilityPoints; },
+      // A device with a firing alert is not a healthy device and is not "sin
+      // comprobación": the alert is a reading in itself. The status shown, the
+      // cards and the filters all use this one derived state.
+      alertedAssets() {
+        const set = new Set();
+        this.monitoringAlerts.forEach((alert) => {
+          if ((alert.state === 'firing' || alert.state === 'pending') && alert.assetId) set.add(alert.assetId);
+        });
+        return set;
+      },
+      cardCounts() {
+        const counts = { up: 0, degraded: 0, down: 0, unmonitored: 0, noData: 0, noTarget: 0, unavailable: 0 };
+        this.rows.forEach((row) => {
+          const status = this.displayStatus(row);
+          if (status === 'up') counts.up += 1;
+          else if (status === 'degraded') counts.degraded += 1;
+          else if (status === 'down') counts.down += 1;
+          else if (status === 'unmonitored') counts.unmonitored += 1;
+          else if (status === 'unavailable') counts.unavailable += 1;
+          else if (status === 'no_target') counts.noTarget += 1;
+          else counts.noData += 1;
+        });
+        return counts;
+      },
+      // A bar is a reading, but a reading with an active alert is not healthy:
+      // the alert set decides the amber paint and the chip, not the server's
+      // per-row counter, which can lag behind the alert list on this screen.
+      availabilityPoints() {
+        return this.rows
+          .filter((row) => row.uptimePct !== null && row.uptimePct !== undefined)
+          .map((row) => ({
+            at: '',
+            label: row.asset.quickCode || row.asset.name,
+            value: row.uptimePct,
+            alerts: this.alertedAssets.has(row.assetId) ? 1 : (row.activeAlerts || 0)
+          }));
+      },
       latencyPoints() { return this.app.monitoringLatencyPoints; },
+      // A chart whose minimum, median and maximum are the same number says
+      // nothing; the panel is only drawn when the period actually varied.
+      availabilityVariation() { return hasVariation(this.availabilityPoints); },
+      latencyVariation() { return hasVariation(this.latencyPoints); },
       loading() { return this.app.monitoringDevicesLoading; },
       alertsLoading() { return this.app.monitoringAlertsLoading || this.alertLoading; },
       error() { return this.app.monitoringDevicesError; },
@@ -632,8 +863,14 @@
       },
       deviceRows() {
         const filters = this.deviceFilters;
+        const unread = { no_target: true, unmonitored: true, no_data: true, unavailable: true };
         return this.rows
-          .filter((row) => filters.status === 'all' ? true : row.status === filters.status)
+          .map((row) => ({ ...row, displayStatus: this.displayStatus(row) }))
+          .filter((row) => {
+            if (filters.status === 'all') return true;
+            if (filters.status === 'unread') return !!unread[row.displayStatus];
+            return row.displayStatus === filters.status;
+          })
           .filter((row) => filters.category === 'all' ? true : row.asset.category === filters.category)
           .filter((row) => filters.site === 'all' ? true : row.asset.siteId === filters.site)
           .filter((row) => {
@@ -643,19 +880,36 @@
               .toLocaleLowerCase().indexOf(term) !== -1;
           })
           .sort((a, b) => {
-            const order = { down: 0, degraded: 1, unavailable: 2, no_data: 3, up: 4, unmonitored: 5 };
-            const diff = order[a.status] - order[b.status];
+            const order = { down: 0, degraded: 1, unavailable: 2, no_data: 3, no_target: 4, up: 5, unmonitored: 6 };
+            const diff = order[a.displayStatus] - order[b.displayStatus];
             return diff || compareText(a.asset.name, b.asset.name, { sensitivity: 'variant' });
           });
       },
       attention() {
+        // Two ways a device needs a person: it is down/degraded, or an active
+        // alert names it even though it has no check of its own. The second
+        // case used to be lost when the alert was the only signal.
+        const rank = (row) => (row.status === 'down' ? 0 : row.status === 'degraded' ? 1 : 2);
         return this.rows
-          .filter((row) => row.status === 'down' || row.status === 'degraded')
-          .sort((a, b) => (a.status === b.status ? 0 : a.status === 'down' ? -1 : 1));
+          .filter((row) => ['down', 'degraded'].includes(row.status) || !!this.activeAlertFor(row.assetId))
+          .sort((a, b) => rank(a) - rank(b) || compareText(a.asset.name, b.asset.name, { sensitivity: 'variant' }));
       },
+      // The list opens with the devices the chart names: supervised assets that
+      // have no reading come first, then the ones whose reading failed, and the
+      // unchecked population last. A preview of six that hid the five named in
+      // the chart above read as two different lists.
       unmonitoredRows() {
-        return this.rows.filter((row) => row.status === 'unmonitored' || row.status === 'no_data' || row.status === 'unavailable');
+        const rank = (row) => {
+          const status = this.displayStatus(row);
+          return status === 'no_data' ? 0 : status === 'no_target' ? 1 : status === 'unavailable' ? 2 : 3;
+        };
+        return this.rows
+          .filter((row) => UNREAD_STATES.includes(this.displayStatus(row)))
+          .sort((a, b) => rank(a) - rank(b) || compareText(a.asset.name, b.asset.name, { sensitivity: 'variant' }));
       },
+      // The panel is a summary, not the device table: six rows name the cases,
+      // the footer opens the full filtered list.
+      unmonitoredPreview() { return this.unmonitoredRows.slice(0, 6); },
       alertRows() {
         const filters = this.filters;
         const term = filters.query.trim().toLocaleLowerCase();
@@ -728,6 +982,86 @@
           { id: 'warning', label: tr('ui.monitoring.severity.warning') },
           { id: 'info', label: tr('ui.monitoring.severity.info') }
         ];
+      },
+      // The mobile filter drawer names how many narrowings are active, so a
+      // hidden control never filters silently.
+      activeFilterCount() {
+        const filters = this.filters;
+        return [filters.state !== 'firing', filters.severity !== 'all', filters.assetId !== 'all',
+          filters.ack !== 'all', filters.silenced !== 'all'].filter(Boolean).length;
+      },
+      // The alerts tab leads with what the list holds, not with the device
+      // population the four KPI cards describe.
+      alertSummary() {
+        const rows = this.alertRows;
+        // `abiertas` is every alert still firing, acknowledged or not: DESIGN
+        // keeps an acknowledged alert active until it resolves. The word
+        // `activas` collided with the `Activa` badge, so the summary says
+        // `abiertas` and counts the acknowledged ones apart instead of hiding
+        // that one of them was already seen.
+        const active = rows.filter((row) => row.state === 'firing').length;
+        const acknowledged = rows.filter((row) => row.state === 'firing' && row.acknowledged).length;
+        const unseen = rows.filter((row) => row.state === 'firing' && !row.acknowledged).length;
+        // The parts of this line add up to `abiertas`: acknowledged + unseen.
+        // Severity lives on each card and in the panel's KPI, so keeping it here
+        // made four numbers that could not be summed.
+        const parts = [];
+        if (active) parts.push(tr('ui.monitoring.center.summary_active', { count: active }));
+        if (acknowledged) parts.push(tr('ui.monitoring.center.summary_acknowledged', { count: acknowledged }));
+        if (unseen) parts.push(tr('ui.monitoring.center.summary_unseen', { count: unseen }));
+        return parts.join(' · ') || tr('ui.monitoring.center.no_active_alerts');
+      },
+      // The availability chart holds one point per device that has a reading.
+      // The title shares the KPI denominator — the whole inventory — so
+      // `N de M` adds up with the `Sin lectura` card beside it.
+      chartScope() {
+        const shown = this.availabilityPoints.length;
+        const total = this.stats.total;
+        // The chart title shares the KPI's denominator: `3 de 8` beside
+        // `Sin lectura 13` read as two different parks.
+        if (!shown || shown >= total) return '';
+        return tr('ui.monitoring.center.chart_scope_devices', { shown, count: total });
+      },
+      // Supervised assets with no reading in the period are named instead of
+      // silently left out of the chart: the count alone would not tell the
+      // operator which device is missing from the comparison. It reads the same
+      // classification as the table, so `sin destino` is not counted as
+      // `sin datos`.
+      chartMissingRows() {
+        return this.app.monitoringDevices.filter((row) => this.displayStatus(row) === 'no_data'
+          && (row.uptimePct === null || row.uptimePct === undefined));
+      },
+      chartMissing() {
+        const rows = this.chartMissingRows;
+        if (!rows.length) return '';
+        // Name every missing device; a count of five with three names read as a
+        // broken promise. Past six, the remaining count is stated instead.
+        const named = rows.slice(0, 6).map((row) => row.asset.quickCode || row.asset.name);
+        const names = named.join(', ') + (rows.length > named.length
+          ? ' ' + tr('ui.monitoring.center.chart_missing_more', { count: rows.length - named.length })
+          : '');
+        return tr('ui.monitoring.center.chart_missing_named', { count: rows.length, names });
+      },
+      // A bar is a reading, not a health verdict: the device with an alert can
+      // still answer every probe. The bar is painted as alerting and its label
+      // carries the chip, so the 100 % is never read as healthy.
+      chartAria() {
+        return this.chartLabel + ': ' + this.availabilityPoints.map((point) => point.label
+          + ' ' + fmtNumber(point.value, '%')
+          + (point.alerts ? ' ' + tr('ui.monitoring.center.chart_alert_flag') : '')).join(', ');
+      },
+      latencyMax() {
+        return Math.max(1, ...this.latencyPoints.map((point) => Number(point.value) || 0));
+      },
+      latencyAria() {
+        return tr('ui.monitoring.center.chart_latency') + ': ' + this.latencyPoints.map((point) => point.label + ' ' + fmtNumber(point.value, 'ms')).join(', ');
+      },
+      // The scope belongs in the chart's own title: a caption under an empty
+      // slot read as the heading of the next panel.
+      chartLabel() {
+        const base = tr('ui.monitoring.center.chart_availability');
+        const scope = this.chartScope;
+        return scope ? base + ' · ' + scope : base;
       }
     },
     methods: {
@@ -735,6 +1069,9 @@
       fmtDateTime,
       fmtDay,
       fmtClock,
+      assetName: displayAssetName,
+      siteName: displaySiteName,
+      alertClock,
       rel,
       duration,
       periodLabel,
@@ -743,12 +1080,59 @@
       alertStateMeta: Mapping.alertStateMeta,
       checkMeta: Mapping.checkMeta,
       reasonLabel: reasonCopy,
+      // One derived state: an asset named by an active alert is degraded at
+      // least; a device whose alert says it is down stays down. An asset with
+      // no check at all stays `sin comprobación` even if it has an alert: it is
+      // not supervised, and promoting it to degraded is what made the split of
+      // 16 disagree with the Panel (it read 9 supervised here and 8 there).
+      // `target_missing` keeps its own state; see `assetState`.
+      displayStatus(row) {
+        return assetState(row, this.alertedAssets);
+      },
+      stateDisplay: alertStateDisplay,
+      activeAlertFor(assetId) {
+        return this.monitoringAlerts.find((item) => item.assetId === assetId && (item.state === 'firing' || item.state === 'pending')) || null;
+      },
+      assetBaseName(asset) {
+        const name = String((asset && asset.name) || '');
+        const code = String((asset && asset.quickCode) || '');
+        const site = code.split('-')[0];
+        const suffix = site ? ' · ' + site : '';
+        return suffix && name.endsWith(suffix) ? name.slice(0, -suffix.length) : name;
+      },
+      // Alert rows carry the same site suffix in the asset name: the card
+      // already prints the quick code, so the name keeps the site token once.
+      alertAssetName(alert) {
+        return this.assetBaseName({ name: alert && alert.assetName, quickCode: alert && alert.quickCode });
+      },
+      // A row that needs attention carries one clock: the instant its alert
+      // opened, or the device's own last probe when there is no alert. The
+      // Panel shows that same opening instant, so the two views agree.
+      attentionClock(row) {
+        const alert = this.activeAlertFor(row.assetId);
+        return alertClock(alert ? alert.startsAt : row.lastCheckAt);
+      },
+      // The row says why it is here: the alert that names it, the missing check,
+      // or the reason the API reported. Without this a degrading-without-glitch
+      // row only said `Degradado` next to a 100 % bar.
+      attentionReason(row) {
+        const alert = this.activeAlertFor(row.assetId);
+        const parts = [];
+        if (row.status === 'unmonitored') parts.push(this.statusMeta('unmonitored').label);
+        if (alert && alert.displayTitle) parts.push(alert.displayTitle);
+        if (!parts.length) parts.push(reasonCopy(row.reason) || this.statusMeta(row.status).label);
+        return parts.join(' · ');
+      },
       setTab(tab) {
         this.tab = tab;
         if (this.app.setHash) this.app.setHash({ name: 'monitoring', section: tab });
       },
       filterStatus(status) {
         this.deviceFilters.status = this.deviceFilters.status === status ? 'all' : status;
+        this.setTab('dispositivos');
+      },
+      showUnreadDevices() {
+        this.deviceFilters.status = 'unread';
         this.setTab('dispositivos');
       },
       setRange(period) {
@@ -808,9 +1192,7 @@
       <section class="page mon-page" aria-labelledby="mon-title">
         <header class="mon-head">
           <div class="mon-head__copy">
-            <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.center.eyebrow') }}</p>
             <h1 id="mon-title">{{ $t('ui.monitoring.center.title') }}</h1>
-            <p class="page-sub">{{ $t('ui.monitoring.center.sub') }}</p>
             <p class="mon-panel__sub">{{ provenanceNote }}</p>
           </div>
           <div class="mon-head__actions">
@@ -834,13 +1216,14 @@
           </div>
         </div>
 
-        <div v-if="!error && !(loading && !deviceRows.length)" class="mon-kpis">
+        <p v-if="tab !== 'alertas'" class="mon-kpis-caption">{{ $t('ui.monitoring.center.current_state') }}</p>
+        <div v-if="tab !== 'alertas' && !error && !(loading && !deviceRows.length)" class="mon-kpis">
           <button v-for="card in statusCards" :key="card.id" type="button" class="mon-kpi" :class="'mon-kpi--' + card.tone"
                   @click="filterStatus(card.id)">
             <span class="mon-kpi__icon"><app-icon :name="card.icon"></app-icon></span>
             <span class="mon-kpi__label">{{ card.label }}</span>
             <span class="mon-kpi__value mono">{{ card.value }}</span>
-            <span class="mon-kpi__hint">{{ card.hint }}</span>
+            <span v-if="card.hint" class="mon-kpi__hint">{{ card.hint }}</span>
           </button>
         </div>
 
@@ -857,11 +1240,36 @@
         </div>
 
         <div v-if="tab === 'estado'" role="tabpanel" class="mon-stack">
-          <div class="mon-grid mon-grid--charts">
-            <mon-chart :label="$t('ui.monitoring.center.chart_availability')" :points="availabilityPoints" unit="%" :min="0" :max="100" tone="teal"></mon-chart>
-            <mon-chart :label="$t('ui.monitoring.center.chart_latency')" :points="latencyPoints" unit="ms" :zero-base="true" tone="warn"></mon-chart>
+          <div v-if="!narrow" class="mon-grid mon-grid--charts">
+            <figure v-if="availabilityPoints.length" class="mon-chart mon-device-bars" role="img" :aria-label="chartAria">
+              <figcaption class="mon-chart__head">
+                <span class="mon-chart__label">{{ chartLabel }}<small v-if="chartMissing" class="mon-chart__note">{{ chartMissing }}</small></span>
+              </figcaption>
+              <div class="mon-device-bars__list">
+                <div v-for="point in availabilityPoints" :key="point.label" class="mon-device-bars__row" :class="{ 'is-alerting': point.alerts }">
+                  <span class="mono">{{ point.label }}</span>
+                  <span class="mon-device-bars__track" aria-hidden="true"><i v-if="!point.alerts" :style="{width: Math.max(0, Math.min(100, point.value)) + '%'}"></i></span>
+                  <b v-if="!point.alerts" class="mono">{{ fmtNumber(point.value, '%') }}</b>
+                  <span v-else class="mon-device-bars__state">
+                    <em class="mon-flag">{{ $t('ui.monitoring.center.chart_alert_flag') }}</em>
+                    <small class="mono mon-device-bars__reading">{{ fmtNumber(point.value, '%') }}</small>
+                  </span>
+                </div>
+              </div>
+            </figure>
+            <figure v-if="latencyPoints.length" class="mon-chart mon-device-bars mon-device-bars--latency" role="img" :aria-label="latencyAria">
+              <figcaption class="mon-chart__head">
+                <span class="mon-chart__label">{{ $t('ui.monitoring.center.chart_latency') }}</span>
+              </figcaption>
+              <div class="mon-device-bars__list">
+                <div v-for="point in latencyPoints" :key="point.label" class="mon-device-bars__row">
+                  <span class="mono">{{ point.label }}</span>
+                  <span class="mon-device-bars__track"><i :style="{width: Math.max(0, Math.min(100, point.value / latencyMax * 100)) + '%'}"></i></span>
+                  <b class="mono">{{ fmtNumber(point.value, 'ms') }}</b>
+                </div>
+              </div>
+            </figure>
           </div>
-          <p class="mon-panel__sub">{{ $t('ui.monitoring.center.charts_sub') }}</p>
 
           <div v-if="attention.length" class="mon-panel mon-attention">
             <header class="mon-panel__head">
@@ -871,10 +1279,10 @@
             <ul class="mon-attention__list">
               <li v-for="row in attention" :key="row.assetId" class="mon-attention__item">
                 <div class="mon-attention__main">
-                  <span class="mon-attention__name">{{ row.asset.name }}</span>
-                  <span class="mon-attention__meta mono">{{ row.asset.quickCode }} · {{ reasonLabel(row.reason) || statusMeta(row.status).label }}</span>
+                  <span class="mon-attention__name">{{ assetBaseName(row.asset) }}</span>
+                  <span class="mon-attention__meta mono">{{ row.asset.quickCode }} · {{ attentionReason(row) }}</span>
                 </div>
-                <span class="mon-attention__meta">{{ rel(row.lastCheckAt) }}</span>
+                <span class="mon-attention__meta">{{ attentionClock(row) }}</span>
                 <div class="mon-attention__actions">
                   <button type="button" class="text-button" @click="openDevice(row.assetId)">{{ $t('ui.monitoring.action.view_asset') }}</button>
                 </div>
@@ -894,16 +1302,14 @@
                 <div class="mon-alert__rail"></div>
                 <div class="mon-alert__body">
                   <div class="mon-alert__head">
-                    <button type="button" class="mon-alert__title" @click="openAlert(alert.id)">{{ alert.alertName }}</button>
+                    <button type="button" class="mon-alert__title" @click="openAlert(alert.id)">{{ alert.displayTitle }}</button>
                     <span class="mon-tag" :class="'mon-tag--' + alert.severityTone">{{ severityMeta(alert.severity).label }}</span>
-                    <span class="mon-tag" :class="'mon-tag--' + alert.stateTone">{{ alertStateMeta(alert.state).label }}</span>
-                    <span v-if="alert.acknowledged" class="mon-tag">{{ $t('ui.monitoring.tag.acknowledged') }}</span>
+                    <span class="mon-tag">{{ stateDisplay(alert) }}</span>
                     <span v-if="alert.silenced" class="mon-tag">{{ $t('ui.monitoring.tag.silenced') }}</span>
                   </div>
-                  <p class="mon-alert__message">{{ alert.message }}</p>
-                  <p class="mon-alert__meta mono">{{ alert.quickCode }} · {{ rel(alert.lastSeenAt) }}</p>
+                  <p class="mon-alert__meta mono">{{ alertAssetName(alert) }}<template v-if="alert.quickCode"> · {{ alert.quickCode }}</template> · {{ alertClock(alert.startsAt) }}</p>
                   <div class="mon-alert__actions">
-                    <button v-if="canEdit && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.acknowledge') }}</button>
+                    <button v-if="canEdit && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.mark_seen') }}</button>
                     <button v-if="canEdit && !alert.silenced" type="button" class="text-button text-button--quiet" @click="askSilence(alert)">{{ $t('ui.monitoring.silence.submit') }}</button>
                     <button v-if="canIncident" type="button" class="text-button" @click="openIncident(alert)">
                       {{ alert.incident ? $t('ui.monitoring.action.view_incident') : $t('ui.monitoring.action.link_incident') }}
@@ -917,19 +1323,21 @@
 
           <div v-if="unmonitoredRows.length" class="mon-panel mon-unmonitored">
             <header class="mon-panel__head">
-              <h2 class="mon-panel__title">{{ $t('ui.monitoring.unmonitored.title') }}</h2>
+              <h2 class="mon-panel__title">{{ $t('ui.monitoring.unmonitored.title_count', { count: unmonitoredRows.length }) }}</h2>
               <button type="button" class="text-button" @click="openConfig('supervision')">{{ $t('ui.monitoring.action.configure_checks') }}</button>
             </header>
             <ul class="mon-unmonitored__list">
-              <li v-for="row in unmonitoredRows" :key="row.assetId" class="mon-unmonitored__item">
+              <li v-for="row in unmonitoredPreview" :key="row.assetId" class="mon-unmonitored__item">
                 <div>
-                  <span class="mon-unmonitored__name">{{ row.asset.name }}</span>
-                  <span class="mon-unmonitored__meta mono">{{ row.asset.quickCode }}</span>
+                  <span class="mon-unmonitored__name">{{ assetBaseName(row.asset) }}</span>
+                  <span class="mon-unmonitored__meta mono">· {{ row.asset.quickCode }}</span>
                 </div>
                 <span class="mon-unmonitored__state">{{ reasonLabel(row.reason) || statusMeta(row.status).label }}</span>
               </li>
             </ul>
-            <p class="mon-panel__sub">{{ $t('ui.monitoring.unmonitored.sub') }}</p>
+            <div class="mon-settings__actions">
+              <button type="button" class="text-button" @click="showUnreadDevices">{{ $t('ui.monitoring.action.view_unread', { count: unmonitoredRows.length }) }}</button>
+            </div>
           </div>
         </div>
 
@@ -952,7 +1360,7 @@
                   <option value="down">{{ $t('ui.monitoring.status.down') }}</option>
                   <option value="unmonitored">{{ $t('ui.monitoring.status.unmonitored') }}</option>
                   <option value="no_data">{{ $t('ui.monitoring.status.no_data') }}</option>
-                  <option value="unavailable">{{ $t('ui.monitoring.status.unavailable') }}</option>
+                  <option value="unread">{{ $t('ui.monitoring.card.unread') }}</option>
                 </select>
               </span>
             </label>
@@ -977,7 +1385,7 @@
           </div>
 
           <p v-if="loading" class="mon-panel__sub" role="status">{{ $t('ui.monitoring.devices.loading') }}</p>
-          <div v-else-if="!error" class="mon-table-wrap" role="region" tabindex="0" :aria-label="$t('ui.monitoring.devices.caption')">
+          <div v-else-if="!error && !narrow" class="mon-table-wrap" role="region" tabindex="0" :aria-label="$t('ui.monitoring.devices.caption')">
             <table class="mon-table">
               <caption class="sr-only">{{ $t('ui.monitoring.devices.caption') }}</caption>
               <thead>
@@ -996,21 +1404,23 @@
                 <tr v-for="row in deviceRows" :key="row.assetId" class="mon-table__row">
                   <td>
                     <button type="button" class="mon-table__device" @click="openDevice(row.assetId)">
-                      <span class="mon-table__name">{{ row.asset.name }}</span>
-                      <span class="mon-table__meta mono">{{ row.asset.quickCode }} · {{ row.asset.site || $t('ui.monitoring.device.no_site') }}</span>
+                      <span class="mon-table__name">{{ assetName(row.asset) }}</span>
+                      <span class="mon-table__meta mono">{{ row.asset.quickCode }} · {{ siteName(row.asset) || $t('ui.monitoring.device.no_site') }}</span>
                     </button>
                   </td>
                   <td>
-                    <mon-status-pill :status="row.status"></mon-status-pill>
-                    <span v-if="reasonLabel(row.reason)" class="mon-table__meta">{{ reasonLabel(row.reason) }}</span>
+                    <mon-status-pill :status="row.displayStatus" :label="row.activeAlerts && row.status === 'unmonitored' ? $t('ui.monitoring.center.unmonitored_alert') : ''"></mon-status-pill>
+                    <span v-if="reasonLabel(row.reason) && row.reason !== 'target_missing'" class="mon-table__meta">{{ reasonLabel(row.reason) }}</span>
                   </td>
-                  <td>
-                    <span>{{ checkMeta(row.checkType).label || '—' }}</span>
-                    <span class="mon-table__meta mono">{{ row.target || $t('ui.monitoring.field.no_target') }}</span>
+                  <td class="mon-table__check">
+                    <span v-if="row.reason !== 'target_missing'">{{ checkMeta(row.checkType).label }}</span>
+                    <span v-if="row.reason === 'target_missing'" class="mon-table__meta">
+                      <button type="button" class="text-button" @click="openDevice(row.assetId)">{{ $t('ui.monitoring.action.set_target') }}</button>
+                    </span>
                   </td>
                   <td class="mono">{{ fmtNumber(row.latencyMs, 'ms') }}</td>
-                  <td class="mono">{{ row.uptimePct === null ? '—' : fmtNumber(row.uptimePct, '%') }}</td>
-                  <td class="mon-table__time">{{ row.lastCheckAt ? fmtDateTime(row.lastCheckAt) : $t('ui.monitoring.status.unavailable') }}</td>
+                  <td class="mono">{{ row.uptimePct === null ? '—' : fmtNumber(row.uptimePct, '%') }}<em v-if="row.activeAlerts && row.displayStatus === 'degraded'" class="mon-flag">{{ $t('ui.monitoring.center.chart_alert_flag') }}</em></td>
+                  <td class="mon-table__time">{{ row.lastCheckAt ? fmtDateTime(row.lastCheckAt) : (row.status === 'unavailable' ? $t('ui.monitoring.status.unavailable') : '—') }}</td>
                   <td class="mono">{{ row.activeAlerts }}</td>
                   <td class="mon-table__actions">
                     <button type="button" class="text-button" @click="openDevice(row.assetId)">{{ $t('ui.monitoring.action.view') }}</button>
@@ -1020,6 +1430,28 @@
             </table>
             <p v-if="!deviceRows.length" class="empty-state">{{ $t(devicesEmptyKey) }}</p>
           </div>
+          <div v-else-if="!error" class="mon-stack" role="region" tabindex="0" :aria-label="$t('ui.monitoring.devices.caption')">
+            <ul v-if="deviceRows.length" class="mon-alert-list">
+              <li v-for="row in deviceRows" :key="row.assetId" class="mon-alert">
+                <div class="mon-alert__body">
+                  <div class="mon-alert__head">
+                    <button type="button" class="mon-alert__title" @click="openDevice(row.assetId)">{{ assetName(row.asset) }}</button>
+                    <mon-status-pill :status="row.displayStatus" :label="row.activeAlerts && row.status === 'unmonitored' ? $t('ui.monitoring.center.unmonitored_alert') : ''"></mon-status-pill>
+                  </div>
+                  <p class="mon-alert__meta mono">{{ row.asset.quickCode }}<template v-if="siteName(row.asset)"> · {{ siteName(row.asset) }}</template></p>
+                  <p class="mon-alert__message">
+                    <template v-if="row.reason !== 'target_missing'">{{ row.checkType ? checkMeta(row.checkType).label : $t('ui.monitoring.check.none') }}</template>
+                    <template v-if="row.activeAlerts"> · {{ $t('ui.monitoring.device.active_count', { count: row.activeAlerts }) }}</template>
+                  </p>
+                  <div class="mon-alert__actions">
+                    <button v-if="row.reason === 'target_missing'" type="button" class="text-button" @click="openDevice(row.assetId)">{{ $t('ui.monitoring.action.set_target') }}</button>
+                    <button type="button" class="text-button" @click="openDevice(row.assetId)">{{ $t('ui.monitoring.action.view') }}</button>
+                  </div>
+                </div>
+              </li>
+            </ul>
+            <p v-else class="empty-state">{{ $t(devicesEmptyKey) }}</p>
+          </div>
           <div v-if="truncated" class="mon-settings__actions">
             <button type="button" class="btn btn--secondary" :disabled="loading" @click="openMoreDevices">{{ $t('ui.monitoring.action.load_more_devices') }}</button>
             <span class="mon-panel__sub">{{ $t('ui.monitoring.count_of', { shown: rows.length, total: stats.total }) }}</span>
@@ -1027,6 +1459,7 @@
         </div>
 
         <div v-if="tab === 'alertas'" role="tabpanel" class="mon-stack">
+          <p class="mon-alert-summary">{{ alertSummary }}</p>
           <div class="mon-toolbar mon-toolbar--wrap">
             <label class="field mon-search">
               <span class="field__label">{{ $t('ui.monitoring.field.search') }}</span>
@@ -1035,7 +1468,12 @@
                 <input v-model="filters.query" type="search" :placeholder="$t('ui.monitoring.placeholder.alert_search')">
               </span>
             </label>
-            <label class="field">
+            <button v-if="narrow" type="button" class="btn btn--secondary" :aria-expanded="showFilters" @click="showFilters = !showFilters">
+              <app-icon name="sliders"></app-icon>
+              {{ $t('ui.monitoring.action.filters') }}
+              <span v-if="activeFilterCount" class="mon-tab__count mono">{{ activeFilterCount }}</span>
+            </button>
+            <label v-show="!narrow || showFilters" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.state') }}</span>
               <span class="select-field">
                 <select v-model="filters.state" @change="applyAlertFilters">
@@ -1043,7 +1481,7 @@
                 </select>
               </span>
             </label>
-            <label class="field">
+            <label v-show="!narrow || showFilters" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.severity') }}</span>
               <span class="select-field">
                 <select v-model="filters.severity" @change="applyAlertFilters">
@@ -1052,7 +1490,7 @@
                 </select>
               </span>
             </label>
-            <label class="field">
+            <label v-show="!narrow || showFilters" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.asset') }}</span>
               <span class="select-field">
                 <select v-model="filters.assetId" @change="applyAlertFilters">
@@ -1061,7 +1499,7 @@
                 </select>
               </span>
             </label>
-            <label class="field">
+            <label v-show="!narrow || showFilters" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.acknowledgement') }}</span>
               <span class="select-field">
                 <select v-model="filters.ack">
@@ -1071,7 +1509,7 @@
                 </select>
               </span>
             </label>
-            <label class="field">
+            <label v-show="!narrow || showFilters" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.silence') }}</span>
               <span class="select-field">
                 <select v-model="filters.silenced">
@@ -1095,17 +1533,15 @@
               <div class="mon-alert__rail"></div>
               <div class="mon-alert__body">
                 <div class="mon-alert__head">
-                  <button type="button" class="mon-alert__title" @click="openAlert(alert.id)">{{ alert.alertName }}</button>
+                  <button type="button" class="mon-alert__title" @click="openAlert(alert.id)">{{ alert.displayTitle }}</button>
                   <span class="mon-tag" :class="'mon-tag--' + alert.severityTone">{{ severityMeta(alert.severity).label }}</span>
-                  <span class="mon-tag" :class="'mon-tag--' + alert.stateTone">{{ alertStateMeta(alert.state).label }}</span>
-                  <span v-if="alert.acknowledged" class="mon-tag mon-tag--ok">{{ $t('ui.monitoring.tag.acknowledged') }}</span>
+                  <span class="mon-tag">{{ stateDisplay(alert) }}</span>
                   <span v-if="alert.silenced" class="mon-tag">{{ $t('ui.monitoring.tag.silenced') }}</span>
                   <span v-if="alert.incident" class="mon-tag">{{ $t('ui.monitoring.tag.incident') }}</span>
                 </div>
-                <p class="mon-alert__message">{{ alert.message }}</p>
-                <p class="mon-alert__meta mono">{{ alert.quickCode || alert.assetName }} · {{ fmtDateTime(alert.lastSeenAt || alert.startsAt) }}</p>
+                <p class="mon-alert__meta mono">{{ alertAssetName(alert) }}<template v-if="alert.quickCode"> · {{ alert.quickCode }}</template> · <time style="white-space:nowrap" :datetime="alert.startsAt" :title="fmtDateTime(alert.startsAt)">{{ alertClock(alert.startsAt) }}</time></p>
                 <div class="mon-alert__actions">
-                  <button v-if="canEdit && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.acknowledge') }}</button>
+                  <button v-if="canEdit && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.mark_seen') }}</button>
                   <button v-if="canEdit && alert.state !== 'resolved' && !alert.silenced" type="button" class="text-button text-button--quiet" @click="askSilence(alert)">{{ $t('ui.monitoring.silence.submit') }}</button>
                   <button type="button" class="text-button text-button--quiet" @click="openAlert(alert.id)">{{ $t('ui.monitoring.action.detail') }}</button>
                 </div>
@@ -1120,6 +1556,7 @@
         </div>
 
         <mon-silence-dialog :open="dialogs.silence" :alert="activeAlert" :asset-id="activeAlert ? activeAlert.assetId : ''"
+                            :asset-name="activeAlert ? (activeAlert.assetName || '') : ''"
                             :app="app" @close="dialogs.silence = false" @saved="refresh"></mon-silence-dialog>
         <mon-convert-dialog :open="dialogs.convert" :alert="activeAlert" :app="app"
                             @close="dialogs.convert = false" @saved="refresh"></mon-convert-dialog>
@@ -1176,16 +1613,23 @@
       configRows() {
         const config = this.config;
         if (!config) return [];
-        return [
+        const rows = [
           { label: tr('ui.monitoring.config.enabled'), value: config.enabled ? tr('ui.monitoring.common.yes') : tr('ui.monitoring.common.no') },
           { label: tr('ui.monitoring.config.check'), value: Mapping.checkMeta(config.checkType).label || '—' },
           { label: tr('ui.monitoring.config.target'), value: config.target || tr('ui.monitoring.field.no_target') },
-          { label: tr('ui.monitoring.config.interval'), value: config.intervalSeconds ? config.intervalSeconds + ' s' : '—' },
-          { label: tr('ui.monitoring.config.min_duration'), value: config.minimumDurationSeconds === null ? '—' : config.minimumDurationSeconds + ' s' },
-          { label: tr('ui.monitoring.config.exporter'), value: config.exporterId || '—' },
-          { label: tr('ui.monitoring.config.snmp_module'), value: config.snmpModule || '—' },
-          { label: tr('ui.monitoring.config.snmp_credential'), value: config.snmpAuthRef ? tr('ui.monitoring.config.credential_configured') : '—' }
+          { label: tr('ui.monitoring.config.interval'), value: config.intervalSeconds ? secondsLabel(config.intervalSeconds) : '—' },
+          { label: tr('ui.monitoring.config.min_duration'), value: config.minimumDurationSeconds === null ? '—' : secondsLabel(config.minimumDurationSeconds) }
         ];
+        if (config.exporterId) rows.push({ label: tr('ui.monitoring.config.exporter'), value: this.exporterLabel(config.exporterId) });
+        if (config.checkType === 'snmp') {
+          rows.push({ label: tr('ui.monitoring.config.snmp_module'), value: config.snmpModule || '—' });
+          rows.push({ label: tr('ui.monitoring.config.snmp_credential'), value: config.snmpAuthRef ? tr('ui.monitoring.config.credential_configured') : '—' });
+        }
+        return rows;
+      },
+      exporterLabel(id) {
+        const found = (this.app.monitoringExporters || []).find((item) => item.id === id);
+        return found ? (found.name || found.id) : '—';
       },
       overriddenLabel() {
         const keys = (this.config && this.config.overridden) || [];
@@ -1224,6 +1668,7 @@
       rel,
       duration,
       periodLabel,
+      sourceLabel,
       statusMeta: Mapping.statusMeta,
       checkMeta: Mapping.checkMeta,
       severityMeta: Mapping.severityMeta,
@@ -1260,6 +1705,7 @@
       askSilence(alert) { this.activeAlert = alert; this.dialogs.silence = true; },
       askConvert(alert) { this.activeAlert = alert; this.dialogs.convert = true; },
       reasonLabel: reasonCopy,
+      stateDisplay: alertStateDisplay,
       thumb() {
         if (this.thumbMissing || !this.asset || !this.asset.image) return '';
         return /\/other\.svg$/.test(this.asset.image) ? '' : this.asset.image;
@@ -1269,6 +1715,15 @@
         if (!key) return '—';
         const found = categoryEntries(this.app).find((category) => category.id === key);
         return found && found.label ? found.label : (fallbackLabel(key) || '—');
+      },
+      // The device is named by its code and place; the inventory identifier is
+      // never printed, because the record is already open.
+      deviceMeta() {
+        const asset = this.asset || {};
+        const parts = [asset.quickCode, this.categoryName(asset.category), asset.site]
+          .map((part) => String(part || '').trim())
+          .filter((part) => part && part !== '—');
+        return parts.join(' · ');
       },
       checkTone(state) { return state === 'up' ? 'ok' : (state === 'down' ? 'down' : 'neutral'); }
     },
@@ -1285,9 +1740,8 @@
           <div class="mon-device__identity">
             <img v-if="thumb()" class="mon-device__thumb" :src="thumb()" alt="" aria-hidden="true" @error="thumbMissing = true">
             <div>
-              <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.device.eyebrow') }}</p>
               <h1 id="mon-device-title">{{ asset.name }}</h1>
-              <p class="page-sub mono">{{ asset.quickCode || asset.id }} · {{ categoryName(asset.category) || $t('ui.monitoring.device.no_category') }} · {{ asset.site || $t('ui.monitoring.device.no_site') }}</p>
+              <p v-if="deviceMeta()" class="page-sub mono">{{ deviceMeta() }}</p>
             </div>
           </div>
           <div class="mon-head__actions">
@@ -1322,9 +1776,9 @@
                         :hint="metric.hint" :icon="metric.icon" :tone="metric.tone"></mon-metric>
           </div>
 
-          <p class="mon-panel__sub">
+          <p v-if="sourceLabel(provenance.source)" class="mon-panel__sub">
             {{ $t('ui.monitoring.device.provenance', {
-              source: provenance.source,
+              source: sourceLabel(provenance.source),
               period: periodLabel(provenance.period.preset),
               from: provenance.period.from ? fmtDateTime(provenance.period.from) : $t('ui.monitoring.device.no_date'),
               to: provenance.period.to ? fmtDateTime(provenance.period.to) : $t('ui.monitoring.device.no_date')
@@ -1348,7 +1802,7 @@
               <ul v-if="checks.length" class="mon-checks-list">
                 <li v-for="check in checks" :key="check.checkType + ':' + check.module" class="mon-checks-list__item">
                   <span class="mon-checks-list__icon" :class="'mon-check-dot--' + checkTone(check.state)"></span>
-                  <span class="mon-checks-list__label">{{ checkMeta(check.checkType).label }} <span class="mono">{{ check.module }}</span></span>
+                  <span class="mon-checks-list__label">{{ checkMeta(check.checkType).label }}</span>
                   <span class="mon-checks-list__value">{{ check.latencyMs === null ? $t('ui.monitoring.device.no_latency') : fmtNumber(check.latencyMs, 'ms') }}</span>
                   <span class="mon-checks-list__limit">{{ check.lastCheckAt ? fmtDateTime(check.lastCheckAt) : $t('ui.monitoring.device.no_sample') }}</span>
                 </li>
@@ -1396,14 +1850,12 @@
                 <div class="mon-alert__rail"></div>
                 <div class="mon-alert__body">
                   <div class="mon-alert__head">
-                    <button type="button" class="mon-alert__title" @click="openAlert(alert)">{{ alert.alertName }}</button>
+                    <button type="button" class="mon-alert__title" @click="openAlert(alert)">{{ alert.displayTitle }}</button>
                     <span class="mon-tag" :class="'mon-tag--' + alert.severityTone">{{ severityMeta(alert.severity).label }}</span>
-                    <span class="mon-tag" :class="'mon-tag--' + alert.stateTone">{{ alertStateMeta(alert.state).label }}</span>
-                    <span v-if="alert.acknowledged" class="mon-tag">{{ $t('ui.monitoring.tag.acknowledged') }}</span>
+                    <span class="mon-tag">{{ stateDisplay(alert) }}</span>
                   </div>
-                  <p class="mon-alert__message">{{ alert.message }}</p>
                   <div class="mon-alert__actions">
-                    <button v-if="app.monitoringEditable && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.acknowledge') }}</button>
+                    <button v-if="app.monitoringEditable && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="text-button" @click="acknowledge(alert)">{{ $t('ui.monitoring.action.mark_seen') }}</button>
                     <button v-if="app.monitoringEditable && alert.state !== 'resolved' && !alert.silenced" type="button" class="text-button text-button--quiet" @click="askSilence(alert)">{{ $t('ui.monitoring.silence.submit') }}</button>
                     <button v-if="app.monitoringEditable" type="button" class="text-button" @click="askConvert(alert)">{{ alert.incident ? $t('ui.monitoring.action.view_incident') : $t('ui.monitoring.action.link_incident') }}</button>
                   </div>
@@ -1414,7 +1866,7 @@
           </div>
         </template>
 
-        <mon-silence-dialog :open="dialogs.silence" :alert="activeAlert" :app="app" @close="dialogs.silence = false" @saved="refresh"></mon-silence-dialog>
+        <mon-silence-dialog :open="dialogs.silence" :alert="activeAlert" :asset-name="activeAlert ? (activeAlert.assetName || '') : (asset.name || '')" :app="app" @close="dialogs.silence = false" @saved="refresh"></mon-silence-dialog>
         <mon-convert-dialog :open="dialogs.convert" :alert="activeAlert" :app="app" @close="dialogs.convert = false" @saved="refresh"></mon-convert-dialog>
       </section>
     `
@@ -1433,30 +1885,77 @@
       missing() { return this.app.monitoringAlertMissing; },
       canEdit() { return this.app.monitoringEditable; },
       events() {
-        return this.app.monitoringAlertEvents
-          .slice()
-          .sort((a, b) => Date.parse(b.at || 0) - Date.parse(a.at || 0))
-          .map((event) => Object.assign({}, event, { display: this.eventText(event) }));
+        const sorted = this.app.monitoringAlertEvents.slice();
+        // The recorded instant of a synced alert is when the connector imported
+        // it, not when the alert lived. The lifecycle carries the real moments:
+        // `startsAt` for the opening and `endsAt` for the resolution.
+        const effective = sorted.map((event) => Object.assign({}, event, {
+          shownAt: event.action === 'opened' ? (this.startedAt || event.at)
+            : event.action === 'resolved' ? ((this.alert && this.alert.endsAt) || event.at)
+              : event.at,
+          display: this.eventText(event)
+        }));
+        // Opening and closing are two facts; one line merged them at the sync
+        // clock and the resolution time disappeared.
+        return effective.sort((a, b) => Date.parse(b.shownAt || 0) - Date.parse(a.shownAt || 0));
+      },
+      // Seconds are only worth the noise when two entries fall in the same
+      // minute; otherwise the timeline uses the same clock as the metrics above.
+      timelinePrecise() {
+        const minutes = this.events.map((event) => String(event.shownAt || event.at || '').slice(0, 16));
+        return new Set(minutes).size < minutes.length;
       },
       metrics() {
         const alert = this.alert;
         if (!alert) return [];
-        return [
-          { label: tr('ui.monitoring.alert.start'), value: fmtDateTime(alert.startsAt), hint: rel(alert.startsAt), icon: 'clock', tone: 'neutral' },
-          { label: tr('ui.monitoring.alert.last_signal'), value: fmtDateTime(alert.lastSeenAt), hint: rel(alert.lastSeenAt), icon: 'activity', tone: 'neutral' },
-          { label: tr('ui.monitoring.alert.source'), value: alert.source || '—', hint: alert.groupKey ? tr('ui.monitoring.alert.group', { key: alert.groupKey.slice(0, 28) }) : '', icon: 'server', tone: 'neutral' },
-          { label: tr('ui.monitoring.convert.incident'), value: alert.incident ? alert.incident.id : tr('ui.monitoring.alert.unlinked'), hint: alert.incident ? (incidentStateCopy(alert.incident.status) || tr('ui.monitoring.alert.link_hint')) : tr('ui.monitoring.alert.link_hint'), icon: 'link', tone: 'neutral' }
-        ];
+        const items = [{ label: tr('ui.monitoring.alert.start'), value: fmtDateTime(this.startedAt), hint: '', icon: 'clock', tone: 'neutral' }];
+        if (alert.state === 'resolved' && alert.endsAt) {
+          items.push({ label: tr('ui.monitoring.alert.end'), value: fmtDateTime(alert.endsAt), hint: '', icon: 'check', tone: 'ok' });
+        } else if (!this.sameSignal) {
+          // On a short-lived alert the last observation is the opening minute;
+          // printing it twice suggests a life the alert did not have.
+          items.push({ label: tr('ui.monitoring.alert.last_signal'), value: fmtDateTime(alert.lastSeenAt), hint: '', icon: 'activity', tone: 'neutral' });
+        }
+        return items;
+      },
+      sameSignal() {
+        const alert = this.alert;
+        if (!alert || !alert.lastSeenAt || !this.startedAt) return false;
+        return Math.abs(Date.parse(alert.lastSeenAt) - Date.parse(this.startedAt)) < 60000;
+      },
+      // `startsAt` is the alert's own opening instant. The timeline used the
+      // sync event instead, so `Inicio` showed the import time and disagreed
+      // with the alert record.
+      startedAt() {
+        const alert = this.alert;
+        if (!alert) return '';
+        const opened = (this.app.monitoringAlertEvents || [])
+          .filter((event) => event.action === 'opened' && event.at)
+          .map((event) => event.at)
+          .sort()[0];
+        return alert.startsAt || opened || '';
       },
       silence() { return this.alert ? this.alert.silences.find((item) => item.active) || null : null; },
       stateLabel() {
-        if (!this.alert) return '—';
-        return this.alert.state === 'resolved' ? tr('ui.monitoring.alert.recovered') : this.alertStateMeta(this.alert.state).label;
+        return alertStateDisplay(this.alert);
+      },
+      stateTone() {
+        // A resolved alert is good news: its state tag and the header accent
+        // should stop reading as an active warning.
+        return this.alert && this.alert.state === 'resolved' ? 'ok' : 'neutral';
+      },
+      headTone() {
+        return this.stateTone === 'ok' ? 'ok' : (this.alert && this.alert.severityTone) || 'warn';
+      },
+      assetLabel() {
+        // "Cámara recepción · DEMO" repeats the site the code (DEMO-006) already carries.
+        return String((this.alert && this.alert.assetName) || '').replace(/\s+·\s+[^·]+$/, '');
       },
       suggestedClose() { return !!(this.alert && this.alert.incident && this.alert.incident.suggestedClose); }
     },
     methods: {
       fmtDateTime,
+      fmtExact,
       rel,
       severityMeta: Mapping.severityMeta,
       alertStateMeta: Mapping.alertStateMeta,
@@ -1486,18 +1985,39 @@
       // The mapped text mixes a raw catalog key with a Spanish connector; the
       // timeline composes the sentence from the localized label and parts.
       eventText(event) {
-        const label = EVENT_LABEL_KEYS[event.action] ? tr(EVENT_LABEL_KEYS[event.action]) : (event.label || event.action);
+        const label = EVENT_LABEL_KEYS[event.action] ? tr(EVENT_LABEL_KEYS[event.action]) : '';
         const from = event.fromState ? this.alertStateMeta(event.fromState).label : '';
         const to = event.toState ? this.alertStateMeta(event.toState).label : '';
         const transition = from && to && event.fromState !== event.toState
           ? from + ' → ' + to
           : (to || from);
-        const parts = [label];
-        if (transition) parts.push(transition);
-        if (event.note) parts.push(event.note);
+        // One sentence per entry: the label already says what happened, so the
+        // state transition is only a fallback for an unknown action. Who did it
+        // goes at the end; the component that emitted the event is not a subject.
+        // A resolution with no actor was done by the monitoring itself: it is the
+        // whole sentence, because a dangling "Automática" after "Alerta resuelta"
+        // still left "who closed it?" open.
+        if (event.action === 'resolved' && !event.actor) {
+          return [tr('ui.monitoring.alert.auto'), this.eventNote(event)].filter(Boolean).join(' · ');
+        }
+        const parts = [label || transition];
+        const note = this.eventNote(event);
+        if (note) parts.push(note);
         if (event.actor) parts.push(tr('ui.monitoring.alert.by', { actor: event.actor }));
         return parts.filter(Boolean).join(' · ');
       },
+      // The API writes machine sentences into `note` (the acknowledgement
+      // wildcard, incident links, scheduler explanations). Only an operator's
+      // own comment is printed; the fixed sentences are withheld.
+      eventNote(event) {
+        const note = String((event && event.note) || '').trim();
+        if (!note) return '';
+        if (/^acknowledged without notes$/i.test(note)) return '';
+        if (/^incident [0-9a-f-]{8,}$/i.test(note)) return '';
+        if (/^(late resolution|resolved alert received|alert is no longer active)/i.test(note)) return '';
+        return note;
+      },
+      sourceLabel,
       eventTone(event) {
         if (event.action === 'resolved') return 'ok';
         if (event.action === 'acknowledged') return 'hold';
@@ -1527,24 +2047,22 @@
         </div>
 
         <template v-if="alert">
-          <header class="mon-alert-head" :class="'mon-alert-head--' + alert.severityTone">
+          <header class="mon-alert-head" :class="'mon-alert-head--' + headTone">
             <div class="mon-alert-head__copy">
-              <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.alert.eyebrow') }}</p>
-              <h1 id="mon-alert-title">{{ alert.alertName }}</h1>
-              <p class="page-sub">{{ alert.assetName }} · {{ alert.quickCode }} · {{ alert.message }}</p>
+              <h1 id="mon-alert-title">{{ alert.displayTitle }}</h1>
+              <p class="page-sub">{{ assetLabel }}<template v-if="alert.quickCode"> · {{ alert.quickCode }}</template></p>
             </div>
             <div class="mon-alert-head__tags">
               <span class="mon-tag" :class="'mon-tag--' + alert.severityTone">{{ severityMeta(alert.severity).label }}</span>
-              <span class="mon-tag" :class="'mon-tag--' + alert.stateTone">{{ stateLabel }}</span>
-              <span v-if="alert.acknowledged" class="mon-tag mon-tag--ok">{{ $t('ui.monitoring.tag.acknowledged') }}</span>
+              <span class="mon-tag" :class="'mon-tag--' + stateTone">{{ stateLabel }}</span>
               <span v-if="alert.silenced" class="mon-tag">{{ $t('ui.monitoring.tag.silenced') }}</span>
-              <span v-if="alert.incident" class="mon-tag">{{ $t('ui.monitoring.alert.incident_tag', { id: alert.incident.id }) }}</span>
+              <span v-if="alert.incident" class="mon-tag">{{ $t('ui.monitoring.tag.incident') }}</span>
             </div>
             <div class="mon-alert-head__actions">
-              <button v-if="canEdit && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="btn btn--secondary" :disabled="busy" @click="acknowledge">{{ $t('ui.monitoring.action.acknowledge') }}</button>
+              <button v-if="canEdit && alert.state !== 'resolved' && !alert.acknowledged" type="button" class="btn btn--primary" :disabled="busy" @click="acknowledge">{{ $t('ui.monitoring.action.mark_seen') }}</button>
               <button v-if="canEdit && alert.state !== 'resolved' && !alert.silenced" type="button" class="btn btn--ghost" @click="askSilence">{{ $t('ui.monitoring.silence.submit') }}</button>
               <button v-if="canEdit && !alert.incident" type="button" class="btn btn--ghost" @click="askConvert">{{ $t('ui.monitoring.action.link_incident') }}</button>
-              <button v-if="alert.incident" type="button" class="btn btn--ghost" @click="openIncident">{{ $t('ui.monitoring.action.view_incident') }}</button>
+              <button v-if="alert.incident" type="button" class="btn" :class="alert.acknowledged ? 'btn--primary' : 'btn--ghost'" @click="openIncident">{{ $t('ui.monitoring.action.view_incident') }}</button>
             </div>
           </header>
 
@@ -1552,6 +2070,14 @@
             <mon-metric v-for="metric in metrics" :key="metric.label" :label="metric.label" :value="metric.value"
                         :hint="metric.hint" :icon="metric.icon" :tone="metric.tone"></mon-metric>
           </div>
+
+          <details v-if="alert.alertName" class="mon-notice mon-details">
+            <summary>{{ $t('ui.monitoring.alert.technical') }}</summary>
+            <dl class="mon-facts">
+              <div class="mon-facts__row"><dt>{{ $t('ui.monitoring.alert.rule') }}</dt><dd class="mono">{{ alert.alertName }}</dd></div>
+              <div v-if="sourceLabel(alert.source)" class="mon-facts__row"><dt>{{ $t('ui.monitoring.alert.source') }}</dt><dd>{{ sourceLabel(alert.source) }}</dd></div>
+            </dl>
+          </details>
 
           <div v-if="suggestedClose" class="mon-notice mon-notice--warn">
             <strong class="mon-notice__title">{{ $t('ui.monitoring.alert.suggested_title') }}</strong>
@@ -1569,7 +2095,7 @@
                   <span class="mon-timeline__icon" :class="'mon-check-dot--' + eventTone(event)"></span>
                   <div class="mon-timeline__body">
                     <p class="mon-timeline__text">{{ event.display }}</p>
-                    <p class="mon-timeline__time mono">{{ fmtDateTime(event.at) }} · {{ event.source || $t('ui.monitoring.alert.server') }}</p>
+                    <p class="mon-timeline__time mono">{{ timelinePrecise ? fmtExact(event.shownAt || event.at) : fmtDateTime(event.shownAt || event.at) }}</p>
                   </div>
                 </li>
               </ol>
@@ -1580,24 +2106,21 @@
               <div class="mon-panel mon-device-mini">
                 <header class="mon-panel__head"><h2 class="mon-panel__title">{{ $t('ui.monitoring.field.asset') }}</h2></header>
                 <div class="mon-device-mini__text">
-                  <span class="mon-device-mini__name">{{ alert.assetName }}</span>
-                  <span class="mon-device-mini__meta mono">{{ alert.quickCode }} · {{ alert.assetId }}</span>
+                  <span class="mon-device-mini__name">{{ assetLabel }}</span>
+                  <span v-if="alert.quickCode" class="mon-device-mini__meta mono">{{ alert.quickCode }}</span>
                 </div>
                 <div class="mon-device-mini__actions">
                   <button type="button" class="btn btn--ghost" @click="openDevice">{{ $t('ui.monitoring.alert.view_device') }}</button>
                 </div>
               </div>
 
-              <div class="mon-panel">
+              <div v-if="silence" class="mon-panel">
                 <header class="mon-panel__head"><h2 class="mon-panel__title">{{ $t('ui.monitoring.alert.silences') }}</h2></header>
-                <p v-if="silence" class="mon-panel__sub">{{ $t('ui.monitoring.alert.silenced_until', { when: fmtDateTime(silence.endsAt), source: silence.source }) }}</p>
-                <p v-else class="mon-panel__sub">{{ $t('ui.monitoring.alert.no_silence') }}</p>
-                <button v-if="canEdit && alert.state !== 'resolved'" type="button" class="btn btn--ghost" @click="askSilence">{{ $t('ui.monitoring.alert.create_silence') }}</button>
+                <p class="mon-panel__sub">{{ $t('ui.monitoring.alert.silenced_until_plain', { when: fmtDateTime(silence.endsAt) }) }}</p>
               </div>
 
               <div class="mon-panel">
                 <header class="mon-panel__head"><h2 class="mon-panel__title">{{ $t('ui.monitoring.alert.maintenance') }}</h2></header>
-                <p class="mon-panel__sub">{{ $t('ui.monitoring.alert.maintenance_sub') }}</p>
                 <button v-if="canEdit" type="button" class="btn btn--ghost" @click="prepareMaintenance">{{ $t('ui.monitoring.alert.prepare_window') }}</button>
               </div>
             </div>
@@ -1617,15 +2140,38 @@
     data() { return { open: false }; },
     computed: {
       notifications() { return this.app.monitoringInbox || []; },
-      unread() { return this.app.monitoringUnreadCount || 0; },
-      latest() { return this.notifications.slice(0, 5); },
+      // The bell answers one question — which active alerts still need a look —
+      // so it lists the same rows it counts. A notification row is pending when
+      // it is unread, its alert has not recovered, and it is the newest event
+      // for that alert: a resolved alert's firing notice is history, not a badge.
+      pending() {
+        const items = this.notifications;
+        const recovered = new Set(items
+          .filter((item) => item.eventType === 'recovered' || item.eventType === 'resolved')
+          .map((item) => item.alertId)
+          .filter(Boolean));
+        const seen = new Set();
+        return items.filter((item) => {
+          if (!item.unread) return false;
+          if (item.eventType === 'recovered' || item.eventType === 'resolved') return false;
+          if (item.alertId && recovered.has(item.alertId)) return false;
+          const key = item.alertId || item.id;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+      },
+      unread() { return this.pending.length; },
+      latest() { return this.pending.slice(0, 5); },
       badge() { return this.unread > 9 ? '9+' : this.unread; }
     },
     watch: {
       'app.route.name'() { this.open = false; }
     },
     mounted() {
-      if (this.app.monitoringAvailable) this.app.loadMonitoringUnreadCount();
+      // One read feeds both the badge and the tray, on every route, so the
+      // number cannot come from a separate count that drifts from the list.
+      if (this.app.monitoringAvailable && !this.app.monitoringApi.inbox.loaded) this.app.loadMonitoringInbox();
       this.onPointer = (event) => {
         if (!this.$el || this.$el.contains(event.target)) return;
         this.open = false;
@@ -1638,9 +2184,10 @@
     methods: {
       rel,
       fmtDateTime,
+      title(item) { return notificationTitle(item, this.app); },
       tone(item) { return Mapping.severityMeta(item.severity).tone; },
-      icon(item) { return item.eventType === 'resolved' ? 'check' : (item.severity === 'critical' ? 'alert' : 'bell'); },
-      kindLabel(item) { return item.eventType === 'resolved' ? tr('ui.notifications.kind.recovery') : (item.eventType === 'firing' ? tr('ui.notifications.kind.firing') : tr('ui.notifications.kind.notice')); },
+      icon(item) { return (item.eventType === 'resolved' || item.eventType === 'recovered') ? 'check' : (item.severity === 'critical' ? 'alert' : 'bell'); },
+      kindLabel(item) { return (item.eventType === 'resolved' || item.eventType === 'recovered') ? tr('ui.notifications.kind.recovery') : (item.eventType === 'firing' ? tr('ui.notifications.kind.firing') : tr('ui.notifications.kind.notice')); },
       toggle() {
         if (this.open) { this.open = false; return; }
         this.open = true;
@@ -1671,7 +2218,8 @@
       <div class="notif" ref="bell" @keydown="onKeydown">
         <button type="button" class="icon-button notif__trigger" ref="trigger" data-od-id="topbar-notifications"
                 :aria-expanded="open" aria-haspopup="dialog" aria-controls="notif-panel"
-                :aria-label="$t('ui.notifications.bell.aria', { count: unread })" @click="toggle">
+                :title="$t('ui.notifications.bell.pending_aria', { count: unread })"
+                :aria-label="$t('ui.notifications.bell.pending_aria', { count: unread })" @click="toggle">
           <app-icon name="bell"></app-icon>
           <span v-if="unread" class="notif__badge mono">{{ badge }}</span>
         </button>
@@ -1680,7 +2228,7 @@
             <header class="notif__head">
               <div>
                 <p class="notif__title" id="notif-title">{{ $t('ui.notifications.bell.title') }}</p>
-                <p class="notif__sub">{{ $t('ui.notifications.bell.unread', { count: unread }) }}</p>
+                <p class="notif__sub">{{ $t('ui.notifications.bell.pending', { count: unread }) }}</p>
               </div>
               <button type="button" class="text-button text-button--quiet" @click="openCenter">{{ $t('ui.notifications.bell.open_inbox') }}</button>
             </header>
@@ -1689,14 +2237,14 @@
                 <button type="button" class="notif__button" @click="openNotification(item)">
                   <span class="notif__icon" :class="'notif__icon--' + tone(item)"><app-icon :name="icon(item)"></app-icon></span>
                   <span class="notif__text">
-                    <span class="notif__item-title">{{ item.title }}</span>
+                    <span class="notif__item-title">{{ title(item) }}</span>
                     <span class="notif__item-body">{{ item.body }}</span>
                     <span class="notif__item-meta mono">{{ kindLabel(item) }} · {{ rel(item.createdAt) }}</span>
                   </span>
                 </button>
               </li>
             </ul>
-            <p v-else class="notif__empty">{{ $t('ui.notifications.bell.empty') }}</p>
+            <p v-else class="notif__empty">{{ $t('ui.notifications.bell.pending_empty') }}</p>
             <footer class="notif__foot">
               <button type="button" class="text-button" @click="openCenter">{{ $t('ui.notifications.bell.open_all') }}</button>
             </footer>
@@ -1733,9 +2281,10 @@
       rel,
       fmtDateTime,
       tone(item) { return Mapping.severityMeta(item.severity).tone; },
-      icon(item) { return item.eventType === 'resolved' ? 'check' : (item.severity === 'critical' ? 'alert' : 'bell'); },
-      kindLabel(item) { return item.eventType === 'resolved' ? tr('ui.notifications.kind.recovery') : (item.eventType === 'firing' ? tr('ui.notifications.kind.firing') : tr('ui.notifications.kind.notice')); },
+      icon(item) { return (item.eventType === 'resolved' || item.eventType === 'recovered') ? 'check' : (item.severity === 'critical' ? 'alert' : 'bell'); },
+      kindLabel(item) { return (item.eventType === 'resolved' || item.eventType === 'recovered') ? tr('ui.notifications.kind.recovery') : (item.eventType === 'firing' ? tr('ui.notifications.kind.firing') : tr('ui.notifications.kind.notice')); },
       severityLabel(item) { return Mapping.severityMeta(item.severity).label; },
+      title(item) { return notificationTitle(item, this.app); },
       async open(item) {
         await this.app.markMonitoringNotificationRead(item.id);
         const hash = hashFromUrl(item.url);
@@ -1775,7 +2324,7 @@
             <span class="mon-inbox__icon" :class="'mon-inbox__icon--' + tone(item)"><app-icon :name="icon(item)"></app-icon></span>
             <div class="mon-inbox__body">
               <div class="mon-inbox__head">
-                <button type="button" class="mon-inbox__title" @click="open(item)">{{ item.title }}</button>
+                <button type="button" class="mon-inbox__title" @click="open(item)">{{ title(item) }}</button>
                 <span class="mon-tag">{{ kindLabel(item) }}</span>
                 <span class="mon-tag" :class="'mon-tag--' + tone(item)">{{ severityLabel(item) }}</span>
                 <span v-if="item.unread" class="mon-tag mon-tag--hold">{{ $t('ui.notifications.tag.new') }}</span>
@@ -1784,7 +2333,6 @@
               <div class="mon-inbox__meta">
                 <span class="mono">{{ fmtDateTime(item.createdAt) }} · {{ rel(item.createdAt) }}</span>
                 <span v-if="item.readAt">{{ $t('ui.notifications.read_at', { when: rel(item.readAt) }) }}</span>
-                <span v-if="item.assetId" class="mono">{{ $t('ui.notifications.asset', { id: item.assetId }) }}</span>
               </div>
             </div>
           </li>
@@ -1814,16 +2362,31 @@
         return this.record;
       },
       status() { return this.current ? this.current.status : 'no_data'; },
+      // A configured check without a reading is not "no data": the check
+      // exists, the device has simply not answered yet.
+      displayStatus() {
+        if (this.current && this.current.status === 'no_data' &&
+            this.current.checks && this.current.checks.length) return 'unavailable';
+        return this.status;
+      },
       latencyPoints() { return this.current && this.current.latencySeries ? this.current.latencySeries.points : []; },
       activeAlerts() { return this.current && this.current.alerts ? this.current.alerts.recent.filter((alert) => alert.state === 'firing' || alert.state === 'pending') : []; },
       uptime() { return this.current && this.current.uptime ? this.current.uptime.percent : null; },
-      canEdit() { return this.app.monitoringEditable; }
+      canEdit() { return this.app.monitoringEditable; },
+      // Every configured check still waits for its first reading: the panel
+      // says it once ("N comprobaciones pendientes") instead of also carrying a
+      // status pill and a "sin ejecutar" on each row.
+      allChecksPending() {
+        const checks = (this.current && this.current.checks) || [];
+        return checks.length > 0 && checks.every((check) => !check.lastCheckAt);
+      }
     },
     watch: {
       'asset.id'() { this.load(); }
     },
     mounted() { this.load(); },
     methods: {
+      checkMeta: Mapping.checkMeta,
       fmtNumber,
       fmtDateTime,
       rel,
@@ -1843,6 +2406,21 @@
       },
       configure() {
         if (this.app.setHash) this.app.setHash('#/configuracion/supervision');
+      },
+      /* One pending check explains the missing reading; mixing "sin lectura"
+       * with "sin ejecutar" read as a contradiction. The line says either how
+       * many checks are pending or when the latest one ran. */
+      checksLine() {
+        const checks = this.current && this.current.checks ? this.current.checks : [];
+        if (!checks.length) return '';
+        const moments = checks.map((check) => check.lastCheckAt).filter(Boolean).sort();
+        if (!moments.length) {
+          return this.$t('ui.monitoring.asset_panel.checks_pending', { count: checks.length });
+        }
+        return this.$t('ui.monitoring.asset_panel.checks_last', {
+          count: checks.length,
+          when: this.fmtDateTime(moments[moments.length - 1])
+        });
       }
     },
     template: `
@@ -1850,7 +2428,7 @@
         <header class="mon-panel__head">
           <h2 class="mon-panel__title" id="asset-mon-title">{{ $t('ui.monitoring.nav.monitoring') }}</h2>
           <div class="mon-panel__actions">
-            <mon-status-pill :status="status"></mon-status-pill>
+            <mon-status-pill v-if="!allChecksPending" :status="displayStatus"></mon-status-pill>
             <button v-if="current" type="button" class="text-button" @click="openMonitoring">{{ $t('ui.monitoring.asset_panel.full') }}</button>
           </div>
         </header>
@@ -1865,11 +2443,11 @@
             </div>
             <div>
               <mon-spark :points="latencyPoints" tone="teal"></mon-spark>
-              <p class="mon-panel__sub mono">{{ $t('ui.monitoring.asset_panel.checks', { count: current.checks.length, when: fmtDateTime(current.checks.length ? current.checks[0].lastCheckAt : '') }) }}</p>
+              <p class="mon-panel__sub mono">{{ checksLine() }}</p>
             </div>
           </div>
           <ul v-if="current.checks.length" class="mon-checks">
-            <li v-for="check in current.checks" :key="check.checkType + ':' + check.module">{{ check.checkType }} · {{ check.module }}</li>
+            <li v-for="check in current.checks" :key="check.checkType + ':' + check.module">{{ checkMeta(check.checkType).label }}<template v-if="check.lastCheckAt"> · {{ fmtDateTime(check.lastCheckAt) }}</template><template v-else-if="!allChecksPending"> · {{ $t('ui.monitoring.device.not_run') }}</template></li>
           </ul>
         </template>
         <div v-else-if="missing" class="mon-notice">

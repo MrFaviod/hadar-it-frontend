@@ -242,11 +242,11 @@ test('the page summary and the floor header agree with their counts', () => {
   const methods = c.options.components.MapExplorer.methods;
   c.ItsmI18n.setLocale('es');
   const ctx = { counts: { assets: 1, sites: 1, floors: 3, plans: 1 } };
-  assert.equal(computed.metaSegments.call(ctx), '1 activo · 1 sede · 3 plantas · 1 plano');
+  assert.equal(computed.metaParts.call(ctx).join(' · '), '1 activo · 1 sede · 3 plantas · 1 plano');
   assert.equal(methods.floorMeta.call(ctx, 1, 0), '1 activo · 0 posicionados');
   assert.equal(methods.floorMeta.call(ctx, 5, 2), '5 activos · 2 posicionados');
   c.ItsmI18n.setLocale('en');
-  assert.equal(computed.metaSegments.call(ctx), '1 asset · 1 site · 3 floors · 1 plan');
+  assert.equal(computed.metaParts.call(ctx).join(' · '), '1 asset · 1 site · 3 floors · 1 plan');
   assert.equal(methods.floorMeta.call(ctx, 1, 1), '1 asset · 1 positioned');
 });
 

@@ -784,24 +784,87 @@
   overflow-wrap: anywhere;
 }
 
-/* A setup problem is the only thing on this surface that is worth a box: the
- * reason and the way out sit together instead of an error banner up top. */
+/* A chat that cannot answer is a setup state, not an error: one panel on the
+ * conversation column, so the notice, the composer and the examples share an
+ * edge instead of stacking three different widths. Amber read as a failure. */
 .conversation__setup {
   display: grid;
-  gap: 8px;
-  justify-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
   width: 100%;
-  margin-top: 10px;
-  padding: 12px 14px;
-  color: var(--amber-800);
-  background: var(--amber-050);
-  border: 1px solid var(--amber-700);
-  border-radius: var(--radius-md);
-  font-size: 13px;
+  max-width: var(--conversation-column);
+  margin: 0 auto;
+  padding: 14px 16px;
+  color: var(--text);
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  text-align: left;
+}
+
+.conversation__setup-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: var(--teal-700);
+  background: var(--teal-050);
+  border-radius: 50%;
+}
+
+.conversation__setup-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.conversation__setup-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conversation__setup-title {
+  margin: 0;
+  color: var(--ink-900);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
 }
 
 .conversation__setup-text {
+  max-width: 62ch;
   margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.conversation__setup-action {
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+@media (max-width: 560px) {
+  /* On a phone the action drops under the copy: three columns would squeeze
+   * the sentence into a narrow ribbon. */
+  .conversation__setup {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    row-gap: 10px;
+  }
+
+  .conversation__setup-icon {
+    width: 32px;
+    height: 32px;
+  }
+
+  .conversation__setup-action {
+    grid-column: 2;
+    justify-self: start;
+  }
 }
 
 .conversation__suggestions {
@@ -816,6 +879,9 @@
 }
 
 .conversation__suggestion {
+  display: grid;
+  gap: 3px;
+  align-content: start;
   width: 100%;
   /* Cards in one row share the tallest card's height. */
   height: 100%;
@@ -832,7 +898,24 @@
   transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
 }
 
-.conversation__suggestion:hover:not(:disabled) {
+/* Cada sugerencia dice qué pregunta se envía y qué devuelve: dos líneas cortas
+ * en vez de una frase en primera persona que no anunciaba el resultado. */
+.conversation__suggestion-title {
+  color: var(--ink-900);
+  font-weight: 500;
+}
+
+.conversation__suggestion-detail {
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+
+.conversation__suggestion:disabled .conversation__suggestion-title {
+  color: var(--muted);
+}
+
+.conversation__suggestion:hover:not(:disabled):not(.conversation__suggestion--preview) {
   background: color-mix(in srgb, var(--teal-050) 60%, var(--paper));
   border-color: color-mix(in srgb, var(--teal-600) 34%, var(--border-strong));
 }
@@ -846,6 +929,52 @@
   color: var(--muted);
   background: var(--bg);
   cursor: not-allowed;
+}
+
+/* Sin modelo las tarjetas no son controles apagados: son una muestra de lo
+ * que responderá el asistente. Se quedan como texto, sin hover ni foco. */
+.conversation__suggestions-caption {
+  width: 100%;
+  max-width: var(--conversation-column);
+  margin: 22px auto 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.conversation__main--empty .conversation__suggestions-caption + .conversation__suggestions {
+  margin-top: 8px;
+}
+
+/* En vista previa las preguntas son contenido, no controles: una lista con
+ * separadores finos en vez de tres tarjetas que parecen botones apagados. */
+.conversation__suggestions--preview {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border-top: 1px solid var(--border);
+}
+
+.conversation__suggestions--preview li {
+  border-bottom: 1px solid var(--border);
+}
+
+.conversation__suggestion--preview {
+  display: grid;
+  gap: 1px;
+  min-height: 0;
+  padding: 9px 2px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.conversation__suggestion--preview .conversation__suggestion-title {
+  font-size: 13px;
+}
+
+.conversation__suggestion--preview .conversation__suggestion-detail {
+  font-size: 12.5px;
 }
 
 @media (max-width: 640px) {
@@ -967,10 +1096,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  min-height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   color: var(--muted);
   background: transparent;
@@ -997,6 +1126,25 @@
   color: var(--muted);
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+/* Sin modelo el compositor no admite envío: se hunde en el fondo, con borde
+ * discontinuo y el motivo escrito en el propio campo. */
+.conversation__form--idle {
+  background: var(--bg);
+  border-style: dashed;
+  box-shadow: none;
+}
+
+.conversation__form--idle textarea,
+.conversation__form--idle textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.conversation__form--idle .conversation__round-btn:disabled {
+  opacity: 0.4;
 }
 
 .conversation__round-btn--send {
@@ -1029,6 +1177,22 @@
   align-items: center;
   gap: 6px;
   margin-left: auto;
+}
+
+/* Sin modelo el único control del compositor es el candado: no queda un
+ * enviar apagado que invite a pulsar. */
+.conversation__composer-lock {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.conversation__composer-lock svg {
+  width: 16px;
+  height: 16px;
 }
 
 .conversation__composer-note {
@@ -1102,6 +1266,10 @@
   .conversation__select--composer {
     min-height: 44px;
     max-width: none;
+  }
+
+  .conversation__form .conversation__round-btn {
+    margin-inline-end: 4px;
   }
 }
 
@@ -1413,152 +1581,11 @@
   min-height: 44px;
 }
 
-/* Entry: top-bar pill and floating button
+/* Entry: top-bar pill
    ---------------------------------------------------------------------------
-   The pill keeps the chat in the top bar's own lane, so the control stays
-   aligned with the other header controls on every route. The floating button
-   is the second entry: a 56 px target in the bottom-right corner that opens
-   the compact panel anchored above it. It is hidden on the full conversation
-   route and on the map and graph canvases, which own their floating controls,
-   so nothing is ever painted over a canvas. */
-
-:root {
-  --conversation-fab-size: 56px;
-  --conversation-fab-gap: 12px;
-  --conversation-fab-inset: max(16px, env(safe-area-inset-right));
-  --conversation-fab-bottom: max(20px, calc(env(safe-area-inset-bottom) + 16px));
-}
-
-.conversation-fab {
-  position: fixed;
-  right: var(--conversation-fab-inset);
-  bottom: var(--conversation-fab-bottom);
-  z-index: 60;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--conversation-fab-size);
-  height: var(--conversation-fab-size);
-  min-width: var(--conversation-fab-size);
-  min-height: var(--conversation-fab-size);
-  padding: 0;
-  color: var(--paper);
-  background: var(--teal-700);
-  border: 1px solid var(--teal-800);
-  border-radius: var(--radius-pill);
-  box-shadow: var(--shadow-md);
-  cursor: pointer;
-}
-
-.conversation-fab .od-icon {
-  --od-icon-size: 24px;
-  width: 24px;
-  height: 24px;
-}
-
-/* The floating entry is fixed over the page, so the page pays for it: the main
- * scroll container keeps enough bottom padding for a card to scroll clear of
- * the button. The padding exists only while the button is actually on screen
- * and the button itself never moves. */
-.main:has(.conversation-fab:not([hidden])) {
-  scroll-padding-bottom: calc(var(--conversation-fab-size) + var(--conversation-fab-bottom) + 16px);
-  padding-bottom: max(
-    calc(var(--conversation-fab-size) + var(--conversation-fab-bottom) + 16px),
-    64px
-  );
-}
-
-/* `hidden` is honoured: the flotante gives way to the panel it just opened. */
-.conversation-fab[hidden] {
-  display: none;
-}
-
-.conversation-fab:hover {
-  background: var(--teal-800);
-}
-
-.conversation-fab:focus-visible {
-  outline: 3px solid var(--teal-600);
-  outline-offset: 3px;
-}
-
-/* Marca de respuesta en curso: sólo aparece mientras el agente trabaja. */
-.conversation-fab__dot {
-  position: absolute;
-  top: 11px;
-  right: 13px;
-  width: 9px;
-  height: 9px;
-  background: var(--amber-200);
-  border: 1px solid var(--teal-800);
-  border-radius: var(--radius-pill);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .conversation-fab {
-    transition:
-      background-color var(--dur-fast) var(--ease-out),
-      transform var(--dur-fast) var(--ease-out);
-  }
-
-  .conversation-fab--busy .conversation-fab__dot {
-    animation: conversation-fab-dot 1.4s var(--ease-out) infinite;
-  }
-}
-
-@keyframes conversation-fab-dot {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-/* El panel abierto desde el flotante se ancla encima de él: mismo borde
-   derecho, mismo lado, sin saltar al otro extremo de la pantalla. */
-.conversation--compact.conversation--from-fab {
-  bottom: calc(var(--conversation-fab-bottom) + var(--conversation-fab-size) + var(--conversation-fab-gap));
-  right: var(--conversation-fab-inset);
-  transform-origin: bottom right;
-  max-height: min(720px, calc(100dvh - 132px));
-  height: min(720px, calc(100dvh - 132px));
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .conversation--compact.conversation--from-fab {
-    animation: conversation-fab-panel var(--dur-fast) var(--ease-out);
-  }
-}
-
-@keyframes conversation-fab-panel {
-  from {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Pantallas estrechas: el botón se separa del borde y de la franja inferior
-   para no rozar el contenido ni las ayudas que viven abajo. */
-@media (max-width: 640px) {
-  :root {
-    --conversation-fab-inset: max(14px, env(safe-area-inset-right));
-    --conversation-fab-bottom: max(24px, calc(env(safe-area-inset-bottom) + 20px));
-  }
-
-  .conversation--compact.conversation--from-fab {
-    max-height: min(720px, calc(100dvh - 148px));
-    height: min(720px, calc(100dvh - 148px));
-  }
-}
-
-@media (max-width: 480px) {
-  .conversation--compact.conversation--from-fab {
-    right: max(8px, env(safe-area-inset-right));
-    left: max(8px, env(safe-area-inset-left));
-    width: auto;
-  }
-}
+   The chat lives in the top bar's own lane, aligned with the other header
+   controls on every route. It is the only entry: the old floating button
+   duplicated it and painted a 56 px circle over tables and cards below. */
 
 /* History sidebar */
 

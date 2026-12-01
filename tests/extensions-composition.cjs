@@ -144,7 +144,7 @@ test('hide removes only its target and stop restores the core surface', async ()
   const mounted = mountHost(c, app, '<composition-boundary :app="app" target="page.inventory"><p class="core">CORE</p></composition-boundary>');
   await settle(created);
   assert.doesNotMatch(content(mounted.root), /CORE/);
-  assert.match(content(mounted.root), /oculto por la extensión/);
+  assert.match(content(mounted.root), /Esta extensión no muestra secciones/);
   c.AssetExtensions.stop(app);
   await settle(created);
   assert.match(content(mounted.root), /CORE/);

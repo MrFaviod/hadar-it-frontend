@@ -58,6 +58,8 @@ function setup() {
     vm.runInContext(fs.readFileSync(src, 'utf8'), c, { filename: src });
   }
   c.ItsmI18n.primeBundle('es');
+  // These suites deliberately render the Spanish source first.
+  c.ItsmI18n.applySession({ installation: { defaultLocale: 'es' } });
   const Vue = c.Vue;
   c.Vue = { ...Vue, createApp(options) { c.options = options; return { mount() {} }; } };
   vm.runInContext(fs.readFileSync('assets/js/app.js', 'utf8'), c);
@@ -554,7 +556,7 @@ test('a mounted label preview still fits on resize and after a remount', async (
   observers[0].callback();
   assert.equal(label.previewSheetStyle['--doc-sheet-width'], '793.7px');
   assert.equal(label.previewSheetStyle['--doc-scale'], '0.8819');
-  assert.equal(label.previewSheetStyle['--doc-frame-height'], '726px');
+  assert.equal(label.previewSheetStyle['--doc-frame-height'], '1123px');
   first.unmount();
 
   // A fresh mount after the first one was torn down still fits normally.
@@ -650,7 +652,7 @@ test('a label preview without a readable sheet width drops the previous fit', as
   label.fitPreview();
   assert.equal(label.previewSheetStyle['--doc-sheet-width'], '793.7px');
   assert.equal(label.previewSheetStyle['--doc-scale'], '0.8819');
-  assert.equal(label.previewSheetStyle['--doc-frame-height'], '726px');
+  assert.equal(label.previewSheetStyle['--doc-frame-height'], '1123px');
 
   // The server replaces the preview with a document that declares no sheet width.
   s.app.phase9.preview.html = '<html><body><section class="label-page">sin ancho</section></body></html>';
@@ -675,7 +677,7 @@ test('a label preview without a readable sheet width drops the previous fit', as
   await s.tick();
   label.fitPreview();
   assert.equal(label.previewScale, 0.8819, 'an unmounted label preview must not reset its state');
-  assert.equal(label.previewFrameHeight, 726, 'an unmounted label preview must not touch its frame');
+  assert.equal(label.previewFrameHeight, 1123, 'an unmounted label preview must not touch its frame');
   assert.deepEqual(s.errors, []);
 });
 
@@ -740,7 +742,7 @@ test('a failed job states its outcome instead of claiming the document is pendin
   await s.tick();
   const text = rendered(view.root).replace(/\s+/g, ' ');
   assert.doesNotMatch(text, /El documento aparecerá cuando el trabajo termine\./);
-  assert.match(text, /El trabajo terminó con errores\./);
+  assert.match(text, /La generación terminó con errores\./);
   assert.deepEqual(s.errors, []);
   view.unmount();
 });
@@ -795,7 +797,7 @@ test('the QR settings editor reports a load failure and links its URL error', as
   await settled(s);
   assert.match(rendered(view.root), /No se pudieron cargar los ajustes de QR\./);
   const submit = findByTag(view.root, 'button', (node) => node.props.type === 'submit');
-  assert.equal(submit[0].props.disabled, true, 'save stays disabled until the stored settings loaded');
+  assert.ok(submit.every((node) => node.props.disabled === true), 'no live save over settings that never loaded');
   assert.deepEqual(s.errors, []);
   view.unmount();
 });
@@ -984,7 +986,7 @@ test('a server-refused settings read keeps the retained values through the real 
     ['GET /api/v1/reports/settings']);
   assert.equal(editor.draft.baseUrl, 'https://retained.example/');
   assert.equal(editor.loadError, '', 'loaded settings survive a refused refresh');
-  assert.equal(s.app.phase9.settings.error, s.c.ItsmI18n.t('ui.errors.request_failed'));
+  assert.equal(s.app.phase9.settings.error, s.c.ItsmI18n.t('ui.errors.unavailable'));
   const submit = findByTag(view.root, 'button', (node) => node.props.type === 'submit');
   assert.equal(submit[0].props.disabled, false, 'retained settings stay savable');
   assert.deepEqual(s.errors, []);

@@ -9,10 +9,11 @@ needs a reachable setup service and a setup session in the browser:
     SETUP_DATABASE_URL=sqlite:////tmp/itsm-setup-browser.db \\
     python3 tests/setup-storage.browser.py
 
-``SETUP_DATABASE_URL`` is optional. With it the run checks, applies, reloads at
-the owner step (proving the reloaded wizard adopted the session CSRF token) and
-creates the first owner. Without it the run proves the storage step is reachable
-and survives a reload, and prints a NOTE that apply/owner were not exercised.
+The deployment ships its own database, so the wizard offers one "prepare" button
+and never asks for a connection address. When the wizard does show an address
+field (a deployment without a database of its own) ``SETUP_DATABASE_URL`` fills
+it. Either way the run reaches the owner step, reloads there (proving the
+reloaded wizard adopted the session CSRF token) and creates the first owner.
 The owner account must not exist yet; the test uses its own username.
 
 Environment:
@@ -88,23 +89,30 @@ def main():
                 page.click('#setup-ai-continue')
 
         wait(page, '[data-setup-panel="storage"]')
-        if page.query_selector('#setup-storage-url') is None:
-            fail('the storage step has no connection field')
-        if page.query_selector('#setup-storage-check') is None:
-            fail('the storage step has no check action')
-        if page.get_attribute('#setup-storage-apply', 'disabled') is None:
-            fail('the storage step offers Apply before any check')
         if step_state(page, 'storage') != 'active':
             fail('the progress indicator does not mark storage as the current step: ' + repr(step_state(page, 'storage')))
         if step_state(page, 'ai') not in ('pending', 'done'):
             fail('the AI step has no honest state: ' + repr(step_state(page, 'ai')))
+        if page.query_selector('[data-setup-engine-options]') is not None:
+            fail('the storage step still asks which database engine to use')
 
-        # The engine choice is explicit; SQLite is the development option.
-        labels = text_of(page, '[data-setup-engine-options]')
-        if 'PostgreSQL' not in labels or 'SQLite' not in labels:
-            fail('the engine choice lost one of its options: ' + repr(labels))
-        if 'Recomendado' not in labels:
-            fail('the engine choice does not mark PostgreSQL as recommended: ' + repr(labels))
+        # Two honest shapes: the deployment brought its own database (one fact
+        # and one button), or the wizard must ask for an address.
+        included = page.query_selector('[data-setup-storage="included"]') is not None
+        if included:
+            if text_of(page, '[data-setup-storage="included-engine"]') == '':
+                fail('the included database does not name its engine')
+            if page.query_selector('#setup-storage-url') is not None:
+                fail('the included database still asks for a connection address')
+            if page.query_selector('#setup-storage-prepare') is None:
+                fail('the included database offers no way to prepare it')
+            if DATABASE_URL:
+                print('NOTE SETUP_DATABASE_URL is ignored: the deployment ships its own database')
+        elif page.query_selector('#setup-storage-url') is None:
+            fail('the storage step has no connection field')
+        elif not DATABASE_URL:
+            print('SETUP_DATABASE_URL is required to prepare an external database', file=sys.stderr)
+            raise SystemExit(2)
 
         # Nothing overflows at phone width.
         page.set_viewport_size({'width': 390, 'height': 844})
@@ -114,30 +122,15 @@ def main():
             fail('the storage step overflows a 390px viewport by %spx' % overflow)
         page.set_viewport_size({'width': 1440, 'height': 1000})
 
-        if not DATABASE_URL:
-            page.reload(wait_until='networkidle')
-            wait(page, '[data-setup-panel="storage"]')
-            print('NOTE SETUP_DATABASE_URL is unset: check, apply and owner were not exercised')
+        if included:
+            page.click('#setup-storage-prepare')
+            wait(page, '[data-setup-panel="owner"]', timeout=120000)
         else:
-            if DATABASE_URL.startswith('sqlite'):
-                page.check('#setup-storage-engine-sqlite')
-            else:
-                page.check('#setup-storage-engine-postgres')
             page.fill('#setup-storage-url', DATABASE_URL)
-            page.click('#setup-storage-check')
-            wait(page, '[data-setup-storage-probe]')
-            probe_class = page.get_attribute('[data-setup-storage-probe]', 'data-setup-probe-class')
-            if probe_class not in ('empty', 'ours'):
-                fail('the prepared database is not adoptable: ' + repr(probe_class))
-            if text_of(page, '[data-setup-probe="classification"]') == '':
-                fail('the probe result does not state its classification')
-            if page.get_attribute('#setup-storage-apply', 'disabled') is not None:
-                fail('an adoptable database still cannot be prepared')
-
             page.click('#setup-storage-apply')
-            wait(page, '[data-setup-panel="owner"]')
+            wait(page, '[data-setup-panel="owner"]', timeout=120000)
             if page.query_selector('#setup-storage-url') is not None:
-                fail('the database URL stayed in the form after it was applied')
+                fail('the database address stayed in the form after it was used')
 
             # Reload at the owner step: the resumed wizard must land here and
             # still be able to mutate, which needs the session CSRF token that
@@ -158,8 +151,8 @@ def main():
             wait(page, '[data-setup-owner="created"]', timeout=60000)
             if text_of(page, '[data-setup-owner="created"]') == '':
                 fail('the created owner receipt is empty')
-            if text_of(page, '[data-setup-state]') not in ('owner_ready', 'configuring'):
-                fail('the owner step did not persist owner_ready: ' + repr(text_of(page, '[data-setup-state]')))
+            if step_state(page, 'owner') != 'done':
+                fail('the owner step is not marked done after the account was created')
             if page.query_selector('#setup-owner-password') is not None:
                 fail('the owner password field stayed in the page after submit')
             if page.evaluate('document.body.innerHTML.includes(%r)' % OWNER_PASSWORD):
@@ -182,7 +175,7 @@ def main():
             fail('the page raised ' + '; '.join(errors))
         browser.close()
 
-    print('PASS setup storage and owner steps: applied=' + str(bool(DATABASE_URL)))
+    print('PASS setup storage and owner steps: prepared, owner created')
 
 
 if __name__ == '__main__':

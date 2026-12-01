@@ -21,22 +21,6 @@
   margin: 0;
   font-size: 15px;
 }
-.setup-config__meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  min-width: 0;
-}
-.setup-config__meta code {
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
 .setup-config__row {
   display: flex;
   flex-wrap: wrap;
@@ -46,15 +30,6 @@
 .setup-config__row .field {
   flex: 1 1 220px;
   min-width: 0;
-}
-.setup-config__select {
-  width: 100%;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--paper);
-  color: var(--ink-900);
 }
 .setup-config__diff {
   display: grid;
@@ -89,6 +64,74 @@
 }
 .setup-config__assistant[open] > summary {
   margin-bottom: 10px;
+}
+.setup-config--optional {
+  gap: 0;
+  padding: 0;
+}
+.setup-config__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.setup-config__summary::-webkit-details-marker {
+  display: none;
+}
+.setup-config__summary::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: rotate(45deg);
+  transition: transform 120ms ease;
+}
+.setup-config--optional[open] > .setup-config__summary::after {
+  transform: rotate(-135deg);
+}
+.setup-config__summary h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.setup-config__summary:focus-visible,
+.setup-config__advanced > summary:focus-visible {
+  outline: 2px solid var(--teal-600);
+  outline-offset: 2px;
+}
+.setup-config__body {
+  display: grid;
+  gap: 12px;
+  padding: 0 14px 14px;
+}
+.setup-config__advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+}
+.setup-config__advanced[open] > summary {
+  margin-bottom: 10px;
+}
+.setup-config__advanced {
+  display: grid;
+}
+.setup-config__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  font-size: 14px;
+}
+.setup-config__check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--teal-600);
 }
 .setup-config__blocked {
   display: grid;
@@ -154,10 +197,7 @@
 }
 .setup-config__forms {
   display: grid;
-  gap: 20px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border-strong);
+  gap: 18px;
 }
 .setup-config__form {
   display: grid;
@@ -170,6 +210,18 @@
   .setup-config {
     padding: 12px;
   }
+  .setup-config.setup-config--optional {
+    padding: 0;
+  }
+  .setup-config__check {
+    min-height: 44px;
+  }
+  .setup-config__advanced > summary {
+    padding: 10px 0;
+  }
+  .setup-config__body .setup__ai-actions {
+    gap: 12px;
+  }
   .setup-config__row,
   .setup__ai-actions {
     align-items: stretch;
@@ -178,4 +230,116 @@
   .setup__ai-actions > .btn {
     width: 100%;
   }
+}
+.setup-config .setup__receipt dd,
+[data-setup-finish] .setup__receipt dd {
+  font-family: inherit;
+  font-size: 14px;
+}
+.setup-config .setup__receipt > div:last-child,
+[data-setup-finish] .setup__receipt > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.setup-config .setup__ai-actions {
+  margin-top: 2px;
+}
+[data-setup-finish] > .field__hint {
+  margin: 4px 0 0;
+}
+#setup-config-title + .setup__messages:empty {
+  display: none;
+}
+.setup__ai > .setup__ai-actions:last-child {
+  margin-top: 20px;
+}
+[data-setup-owner="created"] {
+  margin-top: 20px;
+}
+[data-setup-owner="created"] > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+[data-setup-owner="created"] h3 {
+  margin: 0;
+  font-size: 15px;
+}
+[data-setup-owner="created"] .setup__receipt dd {
+  font-family: inherit;
+  font-size: 14px;
+}
+[data-setup-owner="created"] .setup__receipt > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+[data-setup-complete] .login__form-wrap h1 {
+  margin: 0 0 10px;
+}
+[data-setup-complete] .login__form-wrap h1 + .login-submit {
+  margin-top: 20px;
+}
+[data-setup-restart] {
+  display: grid;
+  gap: 4px;
+}
+[data-setup-restart] h4,
+[data-setup-restart] p {
+  margin: 0;
+}
+[data-setup-restart] h4 {
+  font-size: 13px;
+}
+[data-setup-owner="created"] + .setup__ai[data-setup-panel="configure"] {
+  margin-top: 14px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* The wizard is the whole page: a permanent scrollbar gutter would leave a
+   strip beside the brand bar that nothing can fill. */
+html:has(.setup) {
+  scrollbar-gutter: auto;
+}
+/* 400px is a login form. The wizard carries receipts and summaries, so on a
+   desktop it gets room; the phone layout is untouched. */
+@media (min-width: 1200px) {
+  .setup .login__form-wrap {
+    max-width: 520px;
+  }
+}
+/* A deferred provider is a decision, drawn as a gap the person chose. A solid
+   amber reads as "not this one" at 4px; stripes read as "current". */
+.setup-step--skipped {
+  background: var(--amber-700);
+}
+/* A control the wizard disables cannot be used yet (the model select before
+   discovery, fields during a save); it must not look ready. */
+.setup :is(input, select, textarea):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+/* A receipt and one action are the whole page: centring them leaves empty
+   bands that read as a half-built screen. Forms keep the login centring. */
+.setup .login__panel:has([data-setup-ai="configured"]),
+.setup .login__panel:has([data-setup-panel="storage"]),
+main[data-setup-complete] .login__panel {
+  align-items: flex-start;
+}
+[data-setup-complete] .setup__receipt {
+  margin: 20px 0 24px;
+}
+/* A receipt and its one action are one block; the panel gap alone reads tight. */
+[data-setup-ai="configured"] .setup__ai-actions,
+.setup__ai > .setup__ai-actions {
+  margin-top: 24px;
+}
+/* The wizard's forms follow a panel heading, not a page title. */
+.setup__ai .login-form {
+  margin-top: 0;
+}
+[data-setup-ai] .form-alert .btn {
+  flex: none;
+  margin-left: auto;
 }

@@ -327,7 +327,7 @@ test('deactivation uses the dedicated transition and a refused reactivation keep
   assert.deepEqual(patch.body, { active: true });
   assert.equal(app.lastToast === 'Grupo reactivado.' || false, false, 'no success toast for a refusal');
   assert.equal(JSON.stringify(app.redundancy.assetGroups.items), before, 'the canonical membership already loaded is untouched');
-  assert.match(app.redundancy.error, /estado actual/, 'the shared conflict message is what the operator reads');
+  assert.match(app.redundancy.error, /Otra persona modificó esto/, 'the shared conflict message is what the operator reads');
 });
 
 test('a read-only session never opens the editor and never writes', async () => {
@@ -368,6 +368,8 @@ test('a group read that resolves after logout never revives rows', async () => {
   let release;
   c.fetch = () => new Promise((resolve) => { release = () => resolve(json({ total: 1, limit: 200, offset: 0, items: [groupDto()] })); });
   const pending = app.loadRedundancyGroupsForAsset(ASSET_A);
+  // The four-in-flight budget defers the dispatch one turn.
+  await new Promise((done) => setImmediate(done));
   app.authenticated = false;
   app.clearRedundancyState();
 
@@ -389,6 +391,8 @@ test('a save that resolves after logout reports no success, no toast and no foll
   };
   app.authenticated = true;
   const pending = app.saveRedundancyGroup();
+  // The four-in-flight budget defers the dispatch one turn.
+  await new Promise((done) => setImmediate(done));
   app.authenticated = false;
   app.clearRedundancyState();
   assert.equal(app.redundancy.dialog.open, false, 'logout closes the stale dialog');
@@ -548,8 +552,8 @@ test('the asset sheet lists the loaded groups with role, traffic share, host and
   assert.match(text, /Host Norte/);
   assert.match(text, /Principal/);
   assert.match(text, /Respaldo/);
-  assert.match(text, /2 de 5 grupos/, 'the truncated page is disclosed, never presented as complete');
-  assert.match(text, /no reparte tráfico/i, 'the descriptive boundary is stated in the interface');
+  assert.match(text, /Revisados 2 de 5/, 'the truncated page is disclosed, never presented as complete');
+  assert.match(text, /Grupos que incluyen este activo/, 'the group list states what it contains');
   assert.deepEqual(session.errors, []);
   mounted.unmount();
 });
@@ -627,7 +631,7 @@ test('a refused save keeps the rendered form and the canonical membership on scr
 
   assert.equal(calls.filter((call) => call.init.method === 'POST').length, 1);
   assert.equal(app.redundancy.dialog.open, true, 'a refusal keeps the dialog open');
-  assert.match(textOf(mounted.root), /La operación no se puede completar con el estado actual\./);
+  assert.match(textOf(mounted.root), /Otra persona modificó esto\. Recarga y vuelve a intentarlo\./);
   assert.equal(JSON.stringify(app.redundancy.assetGroups.items), before, 'the loaded groups are not rewritten by a refusal');
   assert.equal(nodeByProp(mounted.root, 'id', 'redundancy-name').props.value, 'Portal web', 'the typed draft survives');
   mounted.unmount();
@@ -1130,9 +1134,9 @@ test('B4: a truncated page never claims that the asset belongs to no group', asy
   await session.c.Vue.nextTick();
   const text = textOf(mounted.root);
 
-  assert.match(text, /Se examinaron 1 de 201 grupos del servidor/);
+  assert.match(text, /Revisados 1 de 201/);
   assert.match(text, /ninguno incluye este activo/i);
-  assert.match(text, /no se consultó en esta página/i);
+  // The page size above bounds the absence; no separate sentence is needed.
   assert.doesNotMatch(text, /no pertenece a ningún grupo de redundancia/i,
     'absence is only definitive for a complete page');
   mounted.unmount();

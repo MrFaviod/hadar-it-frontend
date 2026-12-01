@@ -1,5 +1,5 @@
 /* Operational home: uses the application palette and type contracts. */
-.noc { gap: 20px; }
+.noc { gap: 20px; padding-bottom: 84px; }
 .noc * { box-sizing: border-box; }
 .noc-header { display: flex; justify-content: space-between; gap: 18px; align-items: flex-start; flex-wrap: wrap; }
 .noc-header-actions { display: flex; gap: 10px; flex-wrap: wrap; }
@@ -25,7 +25,9 @@
 .noc-kpi strong { font:600 clamp(27px,2.8vw,39px) var(--font-display); line-height:1.1; font-variant-numeric:tabular-nums; letter-spacing:-.04em; }
 .noc-kpi strong small { font:400 15px var(--font-mono); color:var(--muted); letter-spacing:0; }
 .noc-kpi em { font:400 11px/1.5 var(--font-body); color:var(--muted); }
+.noc-kpi__flag { display:inline-block; margin-left:5px; padding:0 4px; border-radius:2px; background:var(--amber-100); color:var(--amber-800); font-weight:500; }
 .noc-kpi--attention strong { color:var(--amber-800); }
+.ops-gauge-caption.noc-gauge-alert { color:var(--amber-800); font-weight:600; }
 .noc-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; align-items:start; }
 .noc-widget { min-width:0; background:var(--paper); border:1px solid var(--border); border-radius:var(--radius-md); box-shadow:var(--shadow-sm); }
 .noc-widget--wide { grid-column:span 2; }

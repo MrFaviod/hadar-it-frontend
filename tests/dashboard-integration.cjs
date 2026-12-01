@@ -73,6 +73,8 @@ async function setup() {
     vm.runInContext(fs.readFileSync(path.join(root, src), 'utf8'), c, { filename: src });
   }
   c.ItsmI18n.primeBundle('es');
+  // These suites deliberately render the Spanish source first.
+  c.ItsmI18n.applySession({ installation: { defaultLocale: 'es' } });
   const server = canonicalServer(c);
   const realVue = c.Vue;
   c.Vue = { ...realVue, createApp(options) { c.rootOptions = options; return { mount() {} }; } };

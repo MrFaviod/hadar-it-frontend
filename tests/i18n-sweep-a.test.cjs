@@ -45,12 +45,15 @@ test('T3a help topics are catalog keys in both locales', async () => {
     es: (copy) => {
       assert.match(copy, /Ayuda/, 'the Spanish heading is unchanged');
       assert.match(copy, /Inventario/, 'topic titles come from the es catalog');
-      assert.match(copy, /Guías breves/, 'the lead is translated');
+      assert.match(copy, /Operaciones habituales/, 'an operations topic title is rendered');
+      assert.match(copy, /Busca equipos, abre su ficha/, 'a topic summary comes from the es catalog');
     },
     en: (copy) => {
       assert.match(copy, /Help/, 'the English heading is shown');
       assert.match(copy, /Inventory/, 'topic titles come from the en catalog');
-      assert.doesNotMatch(copy, /Guías breves|Inventario/, 'no Spanish copy leaks into English');
+      assert.match(copy, /Everyday operations/, 'an operations topic title is rendered in English');
+      assert.match(copy, /Find equipment, open its record/, 'a topic summary comes from the en catalog');
+      assert.doesNotMatch(copy, /Guías breves|Operaciones habituales|Busca equipos, abre su ficha/, 'no Spanish copy leaks into English');
     }
   });
   s.c.ItsmI18n.setLocale('en');
@@ -109,11 +112,11 @@ test('T3a access views render from the catalog', async () => {
   await withLocales(s, {
     es(t) {
       assert.match(t, /Usuarios/);
-      assert.match(t, /Cuentas con acceso a la aplicación\./);
+      assert.match(t, /Nuevo usuario/);
     },
     en(t) {
       assert.match(t, /Users/);
-      assert.match(t, /Accounts with access to the application\./);
+      assert.match(t, /New user/);
       assert.doesNotMatch(t, /Nuevo usuario|Cuentas con acceso|Sin permiso de consulta|Último acceso/);
     }
   });

@@ -27,6 +27,16 @@
     'backup.create': 'system.backup'
   };
 
+  // The executor announces fixed action ids; the operator reads the same verbs
+  // the buttons use, never the internal dotted identifier.
+  const OPERATION_ACTION_LABELS = {
+    'deployment.status': 'ui.system.operations.check',
+    'update.prepare': 'ui.system.operations.prepare_update',
+    'backup.create': 'ui.system.operations.create_backup'
+  };
+
+  const OTHER_MODEL = '__other__';
+
   function text(value, fallback) {
     return typeof value === 'string' && value.trim() ? value.trim() : (fallback || '');
   }
@@ -95,6 +105,10 @@
         providersSaving: false,
         providersNotice: '',
         providerDraft: { provider: '', model: '' },
+        providerModels: [],
+        providerModelsProvider: '',
+        modelManual: false,
+        otherModel: OTHER_MODEL,
         modules: [],
         modulesLoaded: false,
         modulesError: '',
@@ -115,6 +129,15 @@
       canBackup() { return this.allows('system.backup'); },
       canUpdate() { return this.allows('system.update'); },
       application() { return object(object(this.status).app); },
+      modeLabel() {
+        const mode = text(this.application.mode).toLowerCase();
+        if (!mode) return T('ui.system.value.no_data');
+        if (mode === 'development' || mode === 'dev') return T('ui.system.classification.development');
+        if (mode === 'production' || mode === 'prod') return T('ui.system.classification.production');
+        if (mode === 'test') return T('ui.system.classification.test');
+        if (mode === 'demo') return T('ui.system.mode.demo');
+        return T('ui.system.value.no_data');
+      },
       readiness() { return object(object(this.status).readiness); },
       checkedAtLabel() { return text(object(this.status).checkedAt) ? dateLabel(this.status.checkedAt) : ''; },
       readyLabel() { return this.status && this.status.ready === true ? T('ui.system.ready') : T('ui.system.not_ready'); },
@@ -123,6 +146,11 @@
       executorConfigured() { return this.executor.configured === true; },
       executorAvailable() { return this.executor.available === true; },
       executorActions() { return list(this.executor.actions).filter(action => typeof action === 'string' && action); },
+      executorActionLabels() {
+        return this.executorActions
+          .map(action => (OPERATION_ACTION_LABELS[action] ? T(OPERATION_ACTION_LABELS[action]) : ''))
+          .filter(label => label);
+      },
       executorNote() {
         if (!this.status) return '';
         if (!this.executorConfigured) return T('ui.system.executor.missing');
@@ -186,6 +214,12 @@
         }
         return options;
       },
+      providerModelOptions() {
+        const options = this.providerModels.filter(model => text(model));
+        const current = text(this.providerDraft.model);
+        if (current && options.indexOf(current) === -1) options.unshift(current);
+        return options;
+      },
       configurationDirty() {
         if (!this.configuration) return false;
         return text(this.configurationDraft.classification) !== text(this.deployment.classification) ||
@@ -205,8 +239,9 @@
       operationMeta() {
         const result = object(this.operationResult);
         const parts = [];
-        if (typeof result.exitCode === 'number') parts.push(T('ui.system.operation.exit_code', { code: result.exitCode }));
-        if (typeof result.durationMs === 'number') parts.push(T('ui.system.operation.duration', { duration: result.durationMs }));
+        if (typeof result.durationMs === 'number' && result.durationMs >= 1000) {
+          parts.push(T('ui.system.operation.duration_seconds', { seconds: Math.round(result.durationMs / 1000) }));
+        }
         if (text(result.startedAt)) parts.push(T('ui.system.operation.started', { time: dateLabel(result.startedAt) }));
         return parts.join(' · ');
       }
@@ -330,7 +365,9 @@
             provider: text(this.providers.selection && this.providers.selection.provider, text(this.providers.selected && this.providers.selected.provider)),
             model: text(this.providers.selection && this.providers.selection.model, text(this.providers.selected && this.providers.selected.model))
           };
+          this.modelManual = false;
           this.providersError = '';
+          await this.loadProviderModels();
         } catch (error) {
           if (!this.isCurrent(epoch)) return;
           this.providers = { selected: null, selection: null, providers: [] };
@@ -378,6 +415,35 @@
         } finally {
           if (this.isCurrent(epoch)) this.configurationSaving = false;
         }
+      },
+      pickModel(value) {
+        if (value === OTHER_MODEL) { this.providerDraft.model = ''; this.modelManual = true; return; }
+        this.providerDraft.model = value;
+        this.modelManual = false;
+      },
+      // The server asks the provider for its announced models; an unavailable
+      // or unauthenticated endpoint simply leaves the free-text field in place.
+      async loadProviderModels() {
+        const provider = text(this.providerDraft.provider);
+        this.providerModelsProvider = provider;
+        this.providerModels = [];
+        if (!provider || !this.canView) return;
+        const epoch = this.epoch;
+        try {
+          const path = '/providers/models?provider=' + encodeURIComponent(provider);
+          const payload = await apiRequest(this.app, path, this.requestOptions());
+          if (!this.isCurrent(epoch) || this.providerModelsProvider !== provider) return;
+          this.providerModels = list(object(payload).models).filter(model => text(model));
+        } catch (error) {
+          if (!this.isCurrent(epoch) || this.providerModelsProvider !== provider) return;
+          this.providerModels = [];
+        }
+      },
+      async chooseProvider(value) {
+        this.providerDraft.provider = text(value);
+        this.providerDraft.model = '';
+        this.modelManual = false;
+        await this.loadProviderModels();
       },
       async saveProvider() {
         if (!this.canManageProviders || this.providersSaving) return false;
@@ -476,7 +542,6 @@
             <header class="agent-panel__head">
               <div>
                 <h3 id="system-status-title" class="agent-panel__title">{{ $t('ui.system.status.title') }}</h3>
-                <p class="agent-panel__sub">{{ $t('ui.system.status.lead') }}</p>
               </div>
             </header>
             <p v-if="statusError" class="agent-note agent-note--error" role="alert">{{ statusError }}</p>
@@ -484,7 +549,7 @@
               <dl class="access-facts">
                 <div><dt>{{ $t('ui.system.field.application') }}</dt><dd>{{ application.name || $t('ui.system.value.no_name') }}</dd></div>
                 <div><dt>{{ $t('ui.system.field.version') }}</dt><dd class="mono">{{ application.version || $t('ui.system.value.no_version') }}</dd></div>
-                <div><dt>{{ $t('ui.system.field.mode') }}</dt><dd>{{ application.mode || $t('ui.system.value.no_data') }}</dd></div>
+                <div><dt>{{ $t('ui.system.field.mode') }}</dt><dd>{{ modeLabel }}</dd></div>
                 <div><dt>{{ $t('ui.system.field.database_engine') }}</dt><dd class="mono">{{ application.database || $t('ui.system.value.no_data') }}</dd></div>
                 <div><dt>{{ $t('ui.system.field.readiness') }}</dt><dd><span class="status-pill" :class="'status--' + readyTone">{{ readyLabel }}</span><span v-if="checkedAtLabel" class="agent-skill__meta">{{ $t('ui.system.status.checked', { time: checkedAtLabel }) }}</span></dd></div>
                 <div><dt>{{ $t('ui.system.field.database') }}</dt><dd><span class="status-pill" :class="'status--' + databaseTone">{{ databaseLabel }}</span></dd></div>
@@ -495,7 +560,7 @@
                 {{ executorConfigured ? $t('ui.system.executor.configured') : $t('ui.system.executor.not_configured') }} ·
                 {{ executorConfigured ? (executorAvailable ? $t('ui.system.executor.available') : $t('ui.system.executor.unavailable_short')) : $t('ui.system.executor.offline') }}
               </div>
-              <p v-if="executorActions.length" class="agent-skill__meta">{{ $t('ui.system.executor.actions') }} <span v-for="action in executorActions" :key="action" class="agent-tag mono">{{ action }}</span></p>
+              <p v-if="executorActionLabels.length" class="agent-skill__meta">{{ $t('ui.system.executor.actions') }} <span v-for="label in executorActionLabels" :key="label" class="agent-tag">{{ label }}</span></p>
               <p v-else-if="executorConfigured" class="agent-skill__meta">{{ $t('ui.system.executor.no_actions') }}</p>
               <p v-if="executorNote" class="agent-note" :class="{ 'agent-note--error': !executorConfigured || !executorAvailable }" role="status">{{ executorNote }}</p>
             </template>
@@ -564,20 +629,23 @@
                     <strong>{{ provider.label || provider.id }}</strong>
                     <span class="status-pill" :class="provider.credentialConfigured ? 'status--ok' : 'status--hold'">{{ provider.credentialConfigured ? $t('ui.system.providers.credential') : $t('ui.system.providers.no_credential') }}</span>
                   </div>
-                  <p v-if="Array.isArray(provider.credentialEnv) && provider.credentialEnv.length" class="agent-skill__meta mono">{{ $t('ui.system.providers.env_reference') }} {{ provider.credentialEnv.join(', ') }}</p>
                 </li>
               </ul>
               <form v-if="canManageProviders" class="form-stack" novalidate @submit.prevent="saveProvider">
                 <div class="field-grid">
                   <div class="field">
                     <label class="field__label" for="system-provider">{{ $t('ui.system.providers.provider') }}</label>
-                    <select id="system-provider" class="input-shell" v-model="providerDraft.provider">
+                    <select id="system-provider" class="input-shell" :value="providerDraft.provider" @change="chooseProvider($event.target.value)">
                       <option v-for="option in providerSelectOptions" :key="option.id" :value="option.id">{{ option.name }}</option>
                     </select>
                   </div>
                   <div class="field">
                     <label class="field__label" for="system-provider-model">{{ $t('ui.system.providers.model') }}</label>
-                    <input id="system-provider-model" class="input-shell" v-model.trim="providerDraft.model" type="text" maxlength="120" autocomplete="off">
+                    <select v-if="providerModelOptions.length && !modelManual" id="system-provider-model" class="input-shell" :value="providerDraft.model" @change="pickModel($event.target.value)">
+                      <option v-for="model in providerModelOptions" :key="model" :value="model">{{ model }}</option>
+                      <option :value="otherModel">{{ $t('ui.system.providers.model_other') }}</option>
+                    </select>
+                    <input v-else id="system-provider-model" class="input-shell" v-model.trim="providerDraft.model" type="text" maxlength="120" autocomplete="off">
                     <p class="field__hint">{{ $t('ui.system.providers.hint') }}</p>
                   </div>
                 </div>

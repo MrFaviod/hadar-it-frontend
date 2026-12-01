@@ -83,6 +83,7 @@ function setup(options = {}) {
     RegExp, Math, Promise, Symbol, WeakMap, WeakSet, Proxy, Reflect, URLSearchParams,
     setTimeout, clearTimeout, AbortController, AbortSignal
   });
+  if (options.navigator) context.navigator = options.navigator;
   context.window = context;
   context.localStorage = {
     getItem: (key) => (store.has(key) ? store.get(key) : null),

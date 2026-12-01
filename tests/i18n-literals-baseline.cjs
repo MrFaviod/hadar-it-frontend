@@ -23,8 +23,6 @@ const EXEMPTIONS = {
   'assets/js/agent-integrations.js': {
     OpenCode: PRODUCT_NAMES,
     Hermes: PRODUCT_NAMES,
-    'Pydantic AI': PRODUCT_NAMES,
-    '· Pydantic AI': 'Separator plus the vendor product name of the engine that answers.',
     'SHA-256': 'Digest algorithm name shown beside the credential fingerprint.',
     v: 'Prefix of a version number; the number itself comes from the server.',
     'placeholder=http://127.0.0.1:4096': 'Example OpenCode server endpoint; a URL only works verbatim.',
@@ -35,13 +33,9 @@ const EXEMPTIONS = {
   },
   'assets/js/report-views.js': {
     v: 'Prefix of a template version number; the number itself comes from the server.',
-    'placeholder=https://activos.organizacion.example/': 'Example base URL; a host name is not translated.',
-    'placeholder=#0d766e': 'Example hexadecimal colour accepted by the field.',
-    'placeholder=#147c73': 'Example hexadecimal colour accepted by the field.'
-  },
-  'assets/js/search-views.js': {
-    Meilisearch: 'Name of the search engine the server reports; it is not a translatable label.',
-    SQL: 'Name of the built-in storage engine the server reports.'
+    'placeholder=https://\u2026': 'Abbreviated example of a web address; the scheme is part of the format hint.',
+    'placeholder=#0d766e': 'Example hexadecimal colour the field accepts; a colour code is not translated.',
+    'placeholder=#147c73': 'Example hexadecimal colour the field accepts; a colour code is not translated.'
   },
   'assets/js/transfer-export-views.js': {
     CSV: 'Output format name; the same token names the file the server produces.'

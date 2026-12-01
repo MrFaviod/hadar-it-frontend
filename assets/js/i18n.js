@@ -18,11 +18,12 @@
     context: {},
     locales: [],
     localeSource: 'builtin',
-    defaultLocale: SOURCE_LOCALE,
+    defaultLocale: 'en',
     timezone: DEFAULT_TIMEZONE,
     currency: DEFAULT_CURRENCY,
     userLocale: null,
     anonymous: null,
+    detected: null,
     bundles: {},
     misses: [],
     listeners: [],
@@ -93,6 +94,32 @@
       if (candidate && isLocaleKnown(candidate)) return candidate;
     }
     return SOURCE_LOCALE;
+  }
+
+  // The visitor's own language list is the same signal the API negotiates as
+  // Accept-Language (D8). It ranks above the installation default because an
+  // anonymous visitor with a known browser language must not be handed a
+  // language they did not choose; the installation default is the fallback for
+  // a browser whose languages are not installed.
+  function browserLocale() {
+    const nav = typeof navigator !== 'undefined' ? navigator : null;
+    if (!nav) return '';
+    const list = Array.isArray(nav.languages) && nav.languages.length
+      ? nav.languages
+      : (nav.language ? [nav.language] : []);
+    const known = {};
+    installedLocales().concat(BUILTIN_LOCALES).forEach(function (tag) {
+      known[tag.toLowerCase()] = tag;
+    });
+    for (let index = 0; index < list.length; index += 1) {
+      const tag = normalize(list[index]).replace(/_/g, '-').toLowerCase();
+      if (!tag) continue;
+      const exact = known[tag];
+      if (exact) return exact;
+      const parent = known[parentOf(tag)];
+      if (parent) return parent;
+    }
+    return '';
   }
 
   function fallbackChain(tag) {
@@ -177,8 +204,9 @@
   }
 
   function applyLocale(tag) {
-    const target = isLocaleKnown(normalize(tag))
-      ? normalize(tag)
+    const requested = normalize(tag);
+    const target = requested && (isLocaleKnown(requested) || BUILTIN_LOCALES.indexOf(requested) !== -1)
+      ? requested
       : (isLocaleKnown(state.defaultLocale) ? state.defaultLocale : SOURCE_LOCALE);
     if (!i18n) return target;
     if (i18n.global.locale.value !== target) i18n.global.locale.value = target;
@@ -191,7 +219,7 @@
   }
 
   function applyEffective() {
-    return applyLocale(pickLocale(state.userLocale, state.anonymous, state.defaultLocale));
+    return applyLocale(pickLocale(state.userLocale, state.anonymous, state.detected, state.defaultLocale));
   }
 
   function installCatalogs(catalogs) {
@@ -570,11 +598,23 @@
     subscribe: subscribe
   };
 
+  // A built-in tag (or the language of a regional variant) is downloadable, so
+  // it can be the startup locale before any catalog is on disk. Anything else
+  // falls to the installation default, which itself starts at English.
+  function bootLocale(tag) {
+    const candidate = normalize(tag);
+    if (BUILTIN_LOCALES.indexOf(candidate) !== -1) return candidate;
+    const parent = parentOf(candidate);
+    if (BUILTIN_LOCALES.indexOf(parent) !== -1) return parent;
+    return state.defaultLocale;
+  }
+
   function boot() {
     if (state.booted) return;
     state.booted = true;
     state.anonymous = readPreference();
-    const initial = pickLocale(state.anonymous, SOURCE_LOCALE);
+    state.detected = browserLocale();
+    const initial = bootLocale(state.anonymous || state.detected || state.defaultLocale);
     i18n = createInstance(initial);
     api.engine = i18n;
     const preloaded = window.__ITSM_I18N_CATALOGS__;
@@ -585,7 +625,7 @@
     applyLocale(initial);
     api.ready = (async function () {
       if (!preloaded || !preloaded.catalogs) {
-        const startup = BUILTIN_LOCALES.indexOf(state.anonymous) !== -1 ? state.anonymous : SOURCE_LOCALE;
+        const startup = bootLocale(state.anonymous || state.detected || state.defaultLocale);
         await Promise.all([fetchBuiltinCatalog(startup), fetchBuiltinCatalog(SOURCE_LOCALE)]);
       }
       await loadLocales();

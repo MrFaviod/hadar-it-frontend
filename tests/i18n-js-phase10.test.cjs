@@ -34,22 +34,22 @@ test('workspace validator fallbacks follow the active locale', async () => {
     await inLocale(s, 'es', async () => {
       const shortcut = await s.c.AssetPhase10Api.saveShortcut(s.app, { name: 'Panel', url: '/panel' });
       assert.equal(shortcut.ok, false);
-      assert.equal(shortcut.error, 'Validador de accesos no disponible.');
+      assert.equal(shortcut.error, 'No se pueden revisar los accesos ahora. Inténtalo de nuevo.');
       const view = await s.c.AssetPhase10Api.saveView(s.app, { name: 'Vista' });
       assert.equal(view.ok, false);
-      assert.equal(view.error, 'Validador de vistas no disponible.');
+      assert.equal(view.error, 'No se puede revisar la vista ahora. Inténtalo de nuevo.');
     });
     await inLocale(s, 'en', async () => {
       const shortcut = await s.c.AssetPhase10Api.saveShortcut(s.app, { name: 'Panel', url: '/panel' });
       assert.equal(shortcut.ok, false);
-      assert.equal(shortcut.error, 'Shortcut validator unavailable.');
+      assert.equal(shortcut.error, 'Shortcuts cannot be checked right now. Try again.');
       const view = await s.c.AssetPhase10Api.saveView(s.app, { name: 'View' });
       assert.equal(view.ok, false);
-      assert.equal(view.error, 'View validator unavailable.');
+      assert.equal(view.error, 'The view cannot be checked right now. Try again.');
     });
     await inLocale(s, 'es', async () => {
       const view = await s.c.AssetPhase10Api.saveView(s.app, { name: 'Vista' });
-      assert.equal(view.error, 'Validador de vistas no disponible.', 'the Spanish source copy returns');
+      assert.equal(view.error, 'No se puede revisar la vista ahora. Inténtalo de nuevo.', 'the Spanish source copy returns');
     });
   } finally {
     restore();

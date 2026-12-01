@@ -444,13 +444,11 @@
   gap: 1px;
 }
 .asset-name {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--ink-900);
   font-size: 13px;
   font-weight: 600;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .asset-name:hover {
   color: var(--teal-800);
@@ -495,6 +493,11 @@
   line-height: 1.4;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cell-note--wrap {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
 }
 .cell-strong {
   display: block;
@@ -882,9 +885,9 @@
 .asset-showcase__foot > .mono {
   flex: none;
   color: var(--slate-500);
-  font-size: 9.5px;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .info-panel,
@@ -1549,7 +1552,8 @@ dialog.modal {
     display: none;
   }
   .quick-action {
-    width: 30px;
+    width: 40px;
+    min-height: 40px;
     padding: 5px;
   }
 }
@@ -1632,12 +1636,12 @@ dialog.modal {
   .asset-table td::before {
     content: attr(data-label);
     color: var(--slate-500);
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-body);
+    font-size: 12px;
     font-weight: 500;
-    letter-spacing: 0.06em;
+    letter-spacing: 0;
     line-height: 1.4;
-    text-transform: uppercase;
+    text-transform: none;
   }
   .asset-table td:first-child {
     grid-column: 1 / -1;

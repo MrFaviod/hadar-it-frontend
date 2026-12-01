@@ -126,6 +126,24 @@ test('a required restart names the backend and the worker even when the scope is
   assert.deepEqual(restartScopeKeys(null), []);
 });
 
+test('only a value that actually changed asks for a restart', () => {
+  const { changedOriginKeys } = load(FORMS);
+  const saved = {
+    effective: [
+      { key: 'auth_origin', value: 'https://itsm.example.com', source: 'installation', overriddenBy: null },
+      { key: 'auth_cookie_secure', value: true, source: 'installation', overriddenBy: null },
+      { key: 'auth_session_minutes_default', value: 480, source: 'installation', overriddenBy: null },
+    ],
+  };
+  // Saving Sistema again with what the service already has is not a change.
+  assert.deepEqual(changedOriginKeys({ auth_origin: 'https://itsm.example.com', auth_cookie_secure: true }, saved), []);
+  assert.deepEqual(changedOriginKeys({ auth_origin: 'https://new.example.com' }, saved), ['auth_origin']);
+  assert.deepEqual(changedOriginKeys({ auth_cookie_secure: false }, saved), ['auth_cookie_secure']);
+  assert.deepEqual(changedOriginKeys({ auth_session_minutes_default: 60 }, saved), ['auth_session_minutes_default']);
+  // Nothing read back yet: the value is sent, so it is the one to watch.
+  assert.deepEqual(changedOriginKeys({ auth_origin: 'https://itsm.example.com' }, null), ['auth_origin']);
+});
+
 test('a declared section is its own chip, never a pass', () => {
   const { chipFor, verifyOutcome } = load(STATUS);
   const card = { section: 'operational', status: 'declared', required: true, postponable: false, actions: ['apply'], current: null };
@@ -207,32 +225,10 @@ test('a declaration preview is told apart from an origin preview by its fields',
   assert.equal(isBackupDeclarationPreview({ proposed: { something_else: 'x' } }), false);
   assert.equal(isOriginSettingsPreview({ proposed: { something_else: 'x' } }), false);
 
-  // The panel must ask these predicates, never a ``proposed.item`` the
+  // The panel saves in one click and never reads a ``proposed.item`` the
   // operational preview body does not carry (itsm/setup/configuration.py:1045-1053).
   const panel = fs.readFileSync(path.join(__dirname, '..', 'src', 'setup', 'gap-panels.tsx'), 'utf8');
-  assert.match(panel, /const declaring = isBackupDeclarationPreview\(preview\);/);
-  assert.match(panel, /const applying = isOriginSettingsPreview\(preview\);/);
   assert.equal(panel.includes('proposed?.item'), false);
-});
-
-test('the provider record is read from the receipt, then live, and never invented', () => {
-  const { providerRecord } = load(STATUS);
-  const live = { current: { provider: 'openai', provider_record: true } };
-  const recorded = { current: null };
-
-  assert.equal(providerRecord(live, null), true);
-  assert.equal(providerRecord({ current: { provider_record: false } }, null), false);
-  assert.equal(providerRecord(recorded, { receipt: { provider_record: false } }), false);
-  assert.equal(providerRecord(recorded, { receipt: { provider_record: true } }), true);
-  assert.equal(providerRecord(recorded, null), null);
-  assert.equal(providerRecord({ current: { provider: 'openai' } }, null), null);
-  // The receipt is the write the page just made; a live value read before it
-  // (the section as loaded when the panel opened) must not win
-  // (itsm/setup/configuration.py:345-356 records provider_record on the receipt).
-  assert.equal(
-    providerRecord({ current: { provider: 'openai', provider_record: false } }, { receipt: { provider_record: true } }),
-    true,
-  );
 });
 
 test('an apply takes the read-back as current and never keeps a pre-apply value', () => {

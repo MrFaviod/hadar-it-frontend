@@ -341,7 +341,7 @@ test('a 409 keeps the location state intact and never reports success', async ()
 
   assert.equal(conflict, true);
   assert.equal(app.organization.locations.items.length, before, 'no local mutation on conflict');
-  assert.match(app.organization.dialogs.location.error, /estado actual|conflicto|no se puede/i);
+  assert.match(app.organization.dialogs.location.error, /Otra persona modificó esto/i);
   assert.equal(app.organization.dialogs.location.open, true, 'the dialog stays open for correction');
   assert.notEqual(app.lastToast, 'Ubicación guardada.');
 });
@@ -441,7 +441,7 @@ test('a transfer conflict or a logout mid-flight never reports a false success',
   app.openOrganizationTransfer(app.inventoryDetail.asset);
   app.organization.dialogs.transfer.siteId = BUILDING_ID;
   assert.equal(await app.confirmOrganizationTransfer(), false);
-  assert.match(app.organization.dialogs.transfer.error, /estado actual|conflicto|no se puede/i);
+  assert.match(app.organization.dialogs.transfer.error, /Otra persona modificó esto/i);
   assert.notEqual(app.lastToast, 'Activo trasladado.');
 
   // A logout while the write is in flight must not revive the dialog or toast.

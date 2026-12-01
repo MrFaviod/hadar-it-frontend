@@ -282,7 +282,13 @@
         loginErrors: { username: '', password: '', general: '' },
         loginBusy: false,
         showPassword: false,
-        integrationDraft: Store.clone(initial.config.integrations),
+        integrationDraft: (function () {
+          const draft = Store.clone(initial.config.integrations);
+          // AnyDesk público es la base habitual: se propone una vez y sólo se
+          // cambia si la instalación usa otra puerta de acceso.
+          if (draft.anydesk && !draft.anydesk.url) draft.anydesk.url = 'https://anydesk.com/es/remote-support';
+          return draft;
+        })(),
         integrationErrors: { anydesk: '', rmm: '', general: '' },
         personDialog: {
           open: false,
@@ -368,6 +374,13 @@
       },
       categories() {
         return this.config.categories;
+      },
+      /* The shared filter strip sits on map and graph; both must name a
+       * category the way the Categorías screen does, not with the English
+       * label the demo seed stores. */
+      filterCategories() {
+        const translate = this.catalogCategoryName;
+        return this.categories.map((category) => Object.assign({}, category, { label: translate(category.label) }));
       },
       sites() {
         return this.config.sites;
@@ -484,7 +497,7 @@
             icon: 'activity',
             description: tr('ui.shell.integration_rmm_description'),
             urlLabel: tr('ui.shell.integration_rmm_url_label'),
-            placeholder: 'https://rmm.assetmanager.local/agents/',
+            placeholder: 'https://rmm.tuempresa.com/',
             hint: tr('ui.shell.integration_rmm_hint')
           }
         ];
@@ -492,6 +505,32 @@
       configSectionLabel() {
         const section = this.configSections.find((item) => item.id === (this.route.section || 'general'));
         return section ? section.label : tr('ui.shell.config_fallback');
+      },
+      /* The server catalog ships category names in whichever language it was
+       * seeded; the ones the demo seeds in English get their Spanish name from
+       * the UI catalog, and EN users get the English one back. Returns a lookup
+       * so the template can ask per row. */
+      catalogCategoryName() {
+        return (label) => {
+          const raw = String(label || '').trim();
+          const key = raw.toLocaleLowerCase('es');
+          const known = {
+            notebooks: 'ui.catalog.categories.label_notebooks',
+            'portátiles': 'ui.catalog.categories.label_notebooks',
+            laptops: 'ui.catalog.categories.label_notebooks',
+            switches: 'ui.catalog.categories.label_switches',
+            conmutadores: 'ui.catalog.categories.label_switches',
+            routers: 'ui.catalog.categories.label_routers',
+            enrutadores: 'ui.catalog.categories.label_routers',
+            ups: 'ui.catalog.categories.label_ups',
+            sai: 'ui.catalog.categories.label_ups',
+            'contenedores docker': 'ui.catalog.categories.label_docker',
+            'docker containers': 'ui.catalog.categories.label_docker',
+            'contenedores lxc': 'ui.catalog.categories.label_lxc',
+            'lxc containers': 'ui.catalog.categories.label_lxc'
+          };
+          return known[key] ? tr(known[key]) : raw;
+        };
       },
       anyIntegrationEnabled() {
         return this.settings.anydeskEnabled || this.settings.rmmEnabled;
@@ -670,7 +709,7 @@
       }
     }, window.AssetInventory.computed, window.AssetOrganization.computed, window.AssetRedundancy.computed, window.AssetMaintenanceApi.computed, window.AssetMonitoringApi.computed, window.AssetPhase9.computed, window.AssetExtensions.computed),
     watch: {
-      activeUserId() { this.changeAppearanceUser(); this.phase10IdentityChanged(); this.identityChangedPhase6(); this.identityChangedPhase9(); this.maintainMaintenanceIdentity(); this.maintainMonitoringIdentity(); this.extensionsIdentityChanged(); this.maintainInventoryCount(); },
+      activeUserId() { this.changeAppearanceUser(); this.phase10IdentityChanged(); this.identityChangedPhase6(); this.identityChangedPhase9(); this.maintainMaintenanceIdentity(); this.maintainMonitoringIdentity(); this.extensionsIdentityChanged(); this.maintainInventoryCount(); this.loadShellBadgeCounts(); },
       serverInventory: { immediate: true, handler() { this.maintainInventoryCount(); } },
       serverPermissions: { deep: true, handler() { this.extensionsIdentityChanged(); } },
       'config.general': { deep: true, handler(value) {

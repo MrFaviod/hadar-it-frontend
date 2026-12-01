@@ -424,3 +424,22 @@
     transition: none;
   }
 }
+
+@media (max-width: 560px) {
+  /* The create action is a primary way into this page; keep it at the same
+   * touch height as the row edit actions. */
+  .panel__head .btn--small { min-height: 44px; }
+}
+
+/* An edit control and the create button keep a full touch target on every
+ * pointer, not only on coarse ones. */
+.relation-types-panel .btn--small,
+.relation-types-panel .quick-action {
+  min-width: 44px;
+  min-height: 44px;
+}
+.relation-types__note{color:var(--muted);font-size:12px;line-height:1.45;margin-top:5px;max-width:620px}
+@media (max-width: 1320px) {
+  .relation-types-panel .quick-action { width: auto; padding: 7px 10px; font-size: 11px; }
+  .relation-types-panel .quick-action span { display: inline; }
+}

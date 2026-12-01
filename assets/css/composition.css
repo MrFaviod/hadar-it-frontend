@@ -68,7 +68,7 @@
 }
 .inventory-query .toolbar--inventory {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(160px, 200px) auto;
+  grid-template-columns: minmax(220px, 1fr) minmax(190px, 220px) auto;
   gap: var(--layout-group);
 }
 .inventory-presentation {
@@ -233,12 +233,22 @@
     justify-content: space-between;
   }
   .inventory-query .category-rail {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    padding-block: 3px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-block: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .inventory-query .search-clear {
     width: 44px;
     height: 44px;
+  }
+}
+
+/* A basis meant for the row layout becomes a 288px-tall empty box once the
+   section head stacks; in a column the title must size to its content. */
+@media (max-width: 680px) {
+  .config-content .config-section__head > div:first-child {
+    flex: 0 0 auto;
   }
 }

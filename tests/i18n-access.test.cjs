@@ -71,7 +71,7 @@ test('an untranslated validation failure keeps its composed reason and field err
   await assert.rejects(
     () => c.AssetAccess.request(s.app, '/assets'),
     (error) => {
-      assert.equal(error.message, 'El servidor rechazó la solicitud: name: Requerido');
+      assert.equal(error.message, 'No se pudo completar: name: Requerido');
       assert.equal(error.fieldErrors.name, 'Revisa este campo.');
       return true;
     }
@@ -80,7 +80,7 @@ test('an untranslated validation failure keeps its composed reason and field err
   await assert.rejects(
     () => c.AssetAccess.request(s.app, '/auth/login', { method: 'POST', body: { username: 'x', password: 'y' } }),
     (error) => {
-      assert.equal(error.message, 'Usuario o contraseña incorrectos.');
+      assert.equal(error.message, 'Usuario o contraseña incorrectos. Vuelve a intentarlo.');
       return true;
     }
   );
@@ -140,7 +140,7 @@ test('a rejected preference keeps the current language and reports the failure',
   c.fetch = async () => ({ ok: false, status: 422, json: async () => ({ error: { code: 'validation_error', message: 'Idioma no admitido.' } }) });
   assert.equal(await app.changeLocale('en'), false);
   assert.equal(c.ItsmI18n.activeLocale, 'es');
-  assert.equal(app.lastToast, 'El servidor rechazó la solicitud: Idioma no admitido.');
+  assert.equal(app.lastToast, 'No se pudo completar: Idioma no admitido.');
 });
 
 test('D11 a rejected write keeps its existing fields and adds only the report', async () => {

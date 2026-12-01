@@ -216,7 +216,7 @@ test('purge without a server environment policy is never offered', async () => {
   assert.equal(app.inventoryPurgePolicy(), null);
   app.openInventoryLifecycle(asset, 'purge');
   assert.equal(app.inventoryLifecycle.open, false);
-  assert.match(app.inventoryLifecycle.error, /entorno/i);
+  assert.match(app.inventoryLifecycle.error, /no está disponible/i);
   assert.equal(await app.confirmInventoryLifecycle(), false);
   assert.equal(calls.filter((call) => call.url.endsWith('/purge')).length, 0);
 });
@@ -466,6 +466,6 @@ test('a camera exposes a separate field of view and a new asset waits for its se
 
   assert.equal(view.showFov, true);
   assert.equal(view.mediaReady, false, 'media needs the assigned permanent id');
-  assert.equal(view.identCode, 'El servidor lo asigna al guardar');
+  assert.equal(view.identCode, '', 'the retired identity hint is out of the editor');
   assert.equal(app.inventoryCategoryHasFov('camaras'), true);
 });

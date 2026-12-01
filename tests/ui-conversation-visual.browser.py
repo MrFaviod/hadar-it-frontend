@@ -70,14 +70,14 @@ COPY = {
         'settings': 'Configuración',
         'org_provider': 'Proveedor de la organización',
         'unconfigured': 'Sin configurar',
-        'no_models': 'Sin modelos anunciados',
-        'loading': 'Consultando motores…',
+        'no_models': 'Sin modelos',
+        'loading': 'Cargando asistentes…',
         'placeholder': 'Ej.: Muéstrame los servidores de Matriz',
         'attachments': 'Adjuntos',
         'attach_help': 'Hasta 4 archivos de 4 MiB en total por mensaje:',
-        'lock': 'Quita los adjuntos pendientes o envíalos antes de cambiar de motor, '
+        'lock': 'Quita los adjuntos pendientes o envíalos antes de cambiar de asistente, '
                 'proveedor o modelo.',
-        'preparing': 'Preparando la sesión del motor…',
+        'preparing': 'Preparando la respuesta…',
         'receiving': 'Recibiendo la respuesta del agente…',
         'cancelling': 'Cancelando…',
         'cancelled': 'Ejecución cancelada.',

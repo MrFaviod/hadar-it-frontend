@@ -197,12 +197,16 @@
         return this.selectedIds.length;
       },
       fieldDetails() {
-        return this.fields.map((key) => this.fieldInfo(key)).filter(Boolean);
+        return this.fields
+          .filter((key) => key === 'id' || !!FIELD_MAP[key])
+          .map((key) => this.fieldInfo(key))
+          .filter(Boolean);
       },
       availableFields() {
+        // Sólo se ofrecen los campos que el servidor puede exportar: listar los
+        // no soportados como opción muerta no informa y confunde.
         return Data.EXPORT_FIELDS
-          .filter((field) => this.fields.indexOf(field.key) === -1)
-          .map((field) => Object.assign({}, field, { supported: !!FIELD_MAP[field.key] }));
+          .filter((field) => this.fields.indexOf(field.key) === -1 && !!FIELD_MAP[field.key]);
       },
       previewFields() {
         return this.fields.slice(0, 2);
@@ -650,7 +654,6 @@
                 <p class="tx-label">{{ $t('ui.transfer.export.fields_available') }}</p>
                 <div class="tx-available">
                   <button v-for="field in availableFields" :key="field.key" type="button" class="tx-available__item"
-                          :disabled="!field.supported" :aria-disabled="!field.supported ? 'true' : 'false'"
                           @click="toggleField(field.key)">
                     <app-icon name="plus"></app-icon>
                     <span>{{ field.label }}</span>
@@ -793,6 +796,11 @@
   /* Preferencias en Configuración ----------------------------------------- */
 
   const BUILTIN_PROFILE_IDS = ['csv-standard', 'csv-spanish', 'xlsx-sites'];
+  const BUILTIN_PROFILE_KEYS = {
+    'csv-standard': 'ui.transfer.profile.builtin.csv_standard',
+    'csv-spanish': 'ui.transfer.profile.builtin.csv_spanish',
+    'xlsx-sites': 'ui.transfer.profile.builtin.xlsx_sites'
+  };
 
   window.AssetTransferViews.DataTransferSettings = {
     name: 'DataTransferSettings',
@@ -822,6 +830,15 @@
       customCount() {
         return this.serverProfiles.filter((profile) => !this.isBuiltin(profile)).length;
       },
+      // La etiqueta de tipo sólo informa cuando la lista mezcla ambos tipos.
+      hasMixedKinds() {
+        return this.importProfiles.length > 0 && this.exportProfiles.length > 0;
+      },
+      // «De fábrica» repetido en todas las filas no distingue nada; sólo
+      // aparece cuando hay algún perfil propio con el que compararlo.
+      showProfileStatus() {
+        return this.customCount > 0;
+      },
       savedNote() {
         return tr('ui.transfer.settings.saved_note');
       }
@@ -832,6 +849,12 @@
       },
       isBuiltin(profile) {
         return !!profile && BUILTIN_PROFILE_IDS.indexOf(profile.id) !== -1;
+      },
+      // El nombre del perfil viene del servidor en inglés; los perfiles de
+      // fábrica tienen nombre traducido y los propios conservan el suyo.
+      profileName(profile) {
+        const key = profile && BUILTIN_PROFILE_KEYS[profile.id];
+        return key ? tr(key) : ((profile && profile.name) || '');
       },
       profileMeta(profile) {
         const options = profile && profile.options && typeof profile.options === 'object' ? profile.options : {};
@@ -849,7 +872,18 @@
           columns = Object.keys(options.mapping).filter((column) => options.mapping[column]).length;
         }
         const match = Array.isArray(options.matchFields) ? options.matchFields.length : 0;
+        if (!columns && !match) return '';
         return columnsLabel(columns) + ' · ' + (match ? tr('ui.transfer.profile_meta.criteria', { count: match }) : tr('ui.transfer.profile_meta.no_criteria'));
+      },
+      // Lo que distingue a dos perfiles de fábrica es cómo leen el archivo, no
+      // una etiqueta repetida: el separador o la hoja que usan.
+      profileDetail(profile) {
+        if (!this.isBuiltin(profile)) return '';
+        const options = profile && profile.options && typeof profile.options === 'object' ? profile.options : {};
+        if (options.siteFromSheet) return tr('ui.transfer.profile_detail.sites');
+        if (options.decimalSeparator === ',' || options.delimiter === ';') return tr('ui.transfer.profile_detail.spanish');
+        if (options.delimiter === ',') return tr('ui.transfer.profile_detail.standard');
+        return '';
       },
       async refresh() {
         if (typeof this.app.loadImportProfiles !== 'function') {
@@ -895,56 +929,46 @@
       <section class="config-section" aria-labelledby="config-data-title" data-od-id="config-data">
         <header class="config-section__head">
           <div>
-            <p class="eyebrow">{{ $t('ui.transfer.settings.eyebrow') }}</p>
             <h2 id="config-data-title">{{ $t('ui.transfer.settings.title') }}</h2>
             <p>{{ $t('ui.transfer.settings.lead') }}</p>
           </div>
-          <span class="config-badge"><app-icon name="lock"></app-icon> {{ $t('ui.transfer.settings.server') }}</span>
         </header>
 
         <div class="form-stack">
-          <div class="form-grid">
-            <div class="field">
-              <label for="cfg-data-format">{{ $t('ui.transfer.settings.format') }}</label>
-              <div class="input-shell">
-                <app-icon name="file-text"></app-icon>
-                <select id="cfg-data-format" disabled>
-                  <option value="csv">{{ $t('ui.transfer.export.format_csv') }}</option>
-                </select>
-                <app-icon name="chevron-down"></app-icon>
-              </div>
+          <dl class="config-facts">
+            <div class="config-fact">
+              <dt>{{ $t('ui.transfer.settings.format') }}</dt>
+              <dd class="mono">{{ $t('ui.transfer.export.format_csv') }}</dd>
               <p class="field__hint">{{ $t('ui.transfer.settings.format_hint') }}</p>
             </div>
-
-            <div class="field">
-              <label for="cfg-data-duplicates">{{ $t('ui.transfer.settings.duplicates') }}</label>
-              <div class="input-shell">
-                <app-icon name="layers"></app-icon>
-                <select id="cfg-data-duplicates" disabled>
-                  <option value="ask">{{ $t('ui.transfer.settings.duplicates_value') }}</option>
-                </select>
-                <app-icon name="chevron-down"></app-icon>
-              </div>
+            <div class="config-fact">
+              <dt>{{ $t('ui.transfer.settings.duplicates') }}</dt>
+              <dd>{{ $t('ui.transfer.settings.duplicates_value') }}</dd>
               <p class="field__hint">{{ $t('ui.transfer.settings.duplicates_hint') }}</p>
             </div>
-          </div>
+          </dl>
 
           <div class="config-note">
             <app-icon name="lock"></app-icon>
-            <p><strong>{{ $t('ui.transfer.settings.rules_title') }}</strong> {{ $t('ui.transfer.settings.rules_body') }}</p>
+            <p><strong class="config-note__title">{{ $t('ui.transfer.settings.rules_title') }}</strong> {{ $t('ui.transfer.settings.rules_body') }}</p>
           </div>
 
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+
+          <p class="tx-muted">{{ $t('ui.transfer.settings.profiles_note') }}</p>
 
           <ul class="tx-profile-list">
             <li v-for="profile in serverProfiles" :key="profile.id" class="tx-profile">
               <div class="tx-profile__body">
                 <div class="tx-profile__title">
-                  <strong>{{ profile.name }}</strong>
-                  <span class="tx-tag" :class="{ 'tx-tag--builtin': isBuiltin(profile) }">{{ isBuiltin(profile) ? $t('ui.transfer.profile_builtin') : $t('ui.transfer.profile_custom') }}</span>
-                  <span class="tx-tag">{{ profileKind(profile) === 'export' ? $t('ui.transfer.profile_kind_export') : $t('ui.transfer.profile_kind_import') }}</span>
+                  <strong>{{ profileName(profile) }}</strong>
+                  <span class="tx-profile__tags">
+                    <span v-if="showProfileStatus" class="tx-tag" :class="{ 'tx-tag--builtin': isBuiltin(profile) }">{{ isBuiltin(profile) ? $t('ui.transfer.profile_builtin') : $t('ui.transfer.profile_custom') }}</span>
+                    <span v-if="hasMixedKinds" class="tx-tag">{{ profileKind(profile) === 'export' ? $t('ui.transfer.profile_kind_export') : $t('ui.transfer.profile_kind_import') }}</span>
+                  </span>
                 </div>
-                <p class="tx-profile__meta mono">{{ profileMeta(profile) }}</p>
+                <p v-if="profileMeta(profile)" class="tx-profile__meta mono">{{ profileMeta(profile) }}</p>
+                <p v-else-if="profileDetail(profile)" class="tx-profile__meta">{{ profileDetail(profile) }}</p>
               </div>
               <div class="tx-profile__actions">
                 <button v-if="!isBuiltin(profile)" type="button" class="icon-button" :aria-label="$t('ui.transfer.profile_remove_aria', { name: profile.name })" @click="remove(profile)">
@@ -953,7 +977,7 @@
               </div>
             </li>
           </ul>
-          <p v-if="!serverProfiles.length" class="tx-muted">{{ $t('ui.transfer.settings.no_profiles') }}</p>
+          <p v-if="!serverProfiles.length && !error && !busy" class="tx-muted">{{ $t('ui.transfer.settings.no_profiles') }}</p>
 
           <div class="tx-profile-summary">
             <div>
@@ -971,7 +995,8 @@
           </div>
 
           <div class="config-form-foot">
-            <p class="config-form-foot__note">{{ savedNote }}</p>
+            <p v-if="savedNote" class="config-form-foot__note">{{ savedNote }}</p>
+            <span v-else></span>
             <button type="button" class="btn btn--secondary" data-od-id="export-settings-reload" :disabled="busy" @click="refresh">{{ $t('ui.transfer.settings.reload') }}</button>
           </div>
         </div>

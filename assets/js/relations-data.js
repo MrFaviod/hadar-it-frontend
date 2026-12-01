@@ -100,13 +100,13 @@
 
   const CATEGORY_LABELS = {
     computadoras: 'Computadoras',
-    notebooks: 'Notebooks',
+    notebooks: 'Portátiles',
     servidores: 'Servidores',
     impresoras: 'Impresoras',
-    switches: 'Switches',
+    switches: 'Conmutadores',
     monitores: 'Monitores',
     camaras: 'Cámaras',
-    ups: 'UPS',
+    ups: 'SAI',
     virtualizacion: 'Virtualización',
     contenedores: 'Contenedores',
     otros: 'Otros'

@@ -70,8 +70,7 @@ with sync_playwright() as p:
 
     claimed = page.locator('[data-setup-wizard="claimed"]')
     expect(claimed).to_be_visible(timeout=10000)
-    expect(page.get_by_role('heading', name='Instalación reclamada', level=1)).to_be_focused()
-    expect(page.locator('[data-setup-state]')).to_have_text('claimed')
+    expect(page.get_by_role('heading', name='Configuración inicial', level=1)).to_be_focused()
     pending = page.locator('[data-setup-step="pending"]')
     expect(pending).to_have_count(5)
     for index in range(pending.count()):

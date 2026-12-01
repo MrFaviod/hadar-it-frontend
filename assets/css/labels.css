@@ -1,1 +1,29 @@
 .labels-page .page-head__description,.qr-report-page .page-head__description{color:var(--muted);margin-top:12px;max-width:650px}.asset-qr{display:block;background:white;color:black;flex-shrink:0;width:120px;height:120px}.qr-asset-body{padding:24px;display:flex;gap:26px;align-items:center}.qr-asset-body>div{min-width:0;flex:1}.qr-asset-body h3{font:600 19px var(--font-mono);margin-bottom:8px}.qr-asset-body p{font-size:13px;color:var(--muted);max-width:560px}.qr-asset-body code,.qr-shared-url code,.qr-example code{font:11px/1.6 var(--font-mono);display:block;overflow-wrap:anywhere;background:var(--slate-050);border:1px solid var(--border);padding:9px 12px;border-radius:5px;margin:12px 0}.qr-asset-body .doc-inline{margin-top:14px}.qr-share-settings{display:flex;flex-wrap:wrap;align-items:center;gap:16px;border-top:1px solid var(--border);padding-top:22px}.qr-share-settings>div:first-child{flex:1;min-width:180px}.qr-share-settings strong{font-size:14px}.qr-share-settings p{font-size:12px;color:var(--muted);margin-top:6px}.qr-shared-url{flex-basis:100%;display:flex;gap:14px;align-items:center;flex-wrap:wrap}.qr-shared-url code{flex:1;min-width:160px}.qr-settings-form{display:flex;flex-direction:column;gap:20px;max-width:700px;margin-top:28px}.qr-settings-form>.btn{align-self:start}.qr-example{display:flex;gap:18px;align-items:center;border:1px solid var(--border);border-radius:8px;padding:18px}.qr-example .asset-qr{width:94px;height:94px}.qr-example>div{min-width:0}.qr-example strong{font-size:12px}.qr-example code{font-size:10px}.qr-access-note{display:flex;gap:14px;background:var(--slate-050);padding:16px;border:1px solid var(--border);border-radius:8px}.qr-access-note strong{font-size:13px}.qr-access-note p{font-size:12px;color:var(--muted);margin-top:4px}.qr-record{max-width:900px;margin:28px auto;background:var(--paper);border:1px solid var(--border);border-radius:var(--radius-lg);padding:36px;box-shadow:var(--shadow-sm)}.qr-record>header{display:flex;gap:16px;align-items:center;border-bottom:1px solid var(--border);padding-bottom:24px;margin-bottom:28px}.qr-record>header>img{object-fit:contain}.qr-record>header p{font-size:12px;color:var(--muted);margin-bottom:5px}.qr-record>header h2{font-size:24px}.qr-record>header .status-pill{margin-left:auto;flex-shrink:0}.qr-record h3{font-size:16px;margin:28px 0 16px}.qr-record>p{font-size:14px}.qr-record footer{display:flex;align-items:center;gap:20px;border-top:1px solid var(--border);margin-top:32px;padding-top:24px;font-size:12px;color:var(--muted)}.qr-record footer .asset-qr{width:100px;height:100px}.qr-record footer .mono{display:block;color:var(--text);margin-top:8px}.qr-public-empty{padding:55px 30px;text-align:center;background:var(--paper);border:1px solid var(--border);border-radius:12px;margin-top:30px}.qr-public-empty h2{font-size:22px;margin:18px 0 12px}.qr-public-empty p{font-size:14px;color:var(--muted);max-width:540px;margin:auto}.labels-page :is(button,a,input,select):focus-visible,.qr-report-page :is(button,a):focus-visible,.qr-settings-form :is(input,button):focus-visible{outline:3px solid var(--teal-700);outline-offset:3px}.labels-page button:disabled{opacity:.4;cursor:not-allowed}@media(max-width:760px){.qr-asset-body{flex-direction:column;align-items:start}.qr-asset-body{padding:18px}.qr-record{padding:22px}.qr-record>header{flex-wrap:wrap}.qr-record>header .status-pill{margin-left:0}.qr-record>header h2{font-size:20px}.qr-example{flex-wrap:wrap}}@media print{.labels-page>.page-head{display:none}}@media print{.qr-report-page :is(.page-head,.back-link){display:none}.doc-paper :is(p,td,th,small,span,figcaption,.doc-text){font-size:12pt}}
+.qr-record__id{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:14px}.qr-record__id code{font:11px/1.6 var(--font-mono);overflow-wrap:anywhere;min-width:0;max-width:100%;color:var(--text)}
+.qr-settings-preview{display:grid;grid-template-columns:minmax(0,420px) auto;align-items:center;justify-content:start;gap:24px 40px;max-width:700px;margin-top:22px;padding:18px;border:1px solid var(--border);border-radius:8px}
+.qr-settings-picker{display:flex;flex-direction:column;gap:12px;min-width:0}
+.qr-settings-preview .doc-field{max-width:420px}
+.qr-settings-code{display:flex;flex-direction:column;align-items:center;gap:12px}
+.qr-settings-code .asset-qr{width:132px;height:132px}
+@media(max-width:760px){.qr-settings-preview{grid-template-columns:1fr;gap:18px}.qr-settings-preview .doc-field{max-width:none}}
+/* The QR is a square code: the inner SVG carries its own height attribute, so
+ * pin both axes to the frame instead of letting it overflow and slide under
+ * the download action. */
+.asset-qr svg,.asset-qr img{display:block;width:100%;height:100%}
+.qr-record__where{display:flex;align-items:center;gap:6px;margin-top:6px!important;color:var(--muted)}
+.qr-record__where .od-icon{width:14px;height:14px;flex:none}
+.qr-record .doc-facts{margin-top:4px}
+.qr-record .doc-facts dd{margin:0}
+.qr-record__id>span{font-size:10px;color:var(--muted)}
+.qr-record__missing{margin-top:16px!important;font-size:12px!important;color:var(--muted)}
+
+@media (max-width: 560px) {
+  .qr-record__id { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 4px; }
+  .qr-record__id .text-button { min-height: 44px; min-width: 44px; justify-content: center; }
+}
+/* The label page lists every asset of the page in one column: no inner scroll
+ * that hides rows behind a clipped card while the pager sits outside it. */
+.labels-page .doc-asset-picker{max-height:none;overflow:visible}
+.qr-settings-code .btn{min-height:44px}
+.labels-page .doc-inline .text-button{min-height:44px;min-width:44px}
+[data-od-id="qr-settings"] .doc-advanced summary{padding-block:11px;cursor:pointer}

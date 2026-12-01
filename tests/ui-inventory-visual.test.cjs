@@ -124,7 +124,7 @@ test('the code line breaks deliberately and the owner cell is not clipped', () =
     'the identifier still clips silently');
   assert.match(cssBlock(VIEWS, '.asset-table tbody td .cell-strong {'), /white-space:\s*normal/,
     'a long owner name is still clipped mid-word');
-  assert.ok(HTML.includes(':title="asset.id"'), 'the full identifier has no readable fallback');
+  assert.ok(HTML.includes(':data-id="asset.id"'), 'the full identifier is not kept as row metadata');
 });
 
 test('the lifecycle dialog names the asset instead of one asset kind', () => {
@@ -161,7 +161,7 @@ test('the detail surfaces describe the record, not the server', () => {
 test('the lifecycle dialog prints a separator only when a quick code exists', () => {
   const ident = /<div v-if="inventoryLifecycle\.asset" class="delete-identity">([\s\S]*?)<\/div>/.exec(HTML);
   assert.ok(ident, 'the lifecycle identity block is missing');
-  assert.match(ident[1], /<template v-if="inventoryLifecycle\.asset\.quickCode">/, 'the separator is still unconditional');
+  assert.doesNotMatch(ident[1], /\{\{ inventoryLifecycle\.asset\.id \}\}/, 'the dialog still prints the permanent id');
   assert.doesNotMatch(ident[1], /quickCode \|\| ''/, 'the separator can still dangle after the id');
 });
 

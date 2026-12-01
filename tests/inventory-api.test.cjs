@@ -347,6 +347,7 @@ test('clearing the session drops inventory state and stale responses cannot rest
   stubFetch(c, () => new Promise((resolve) => { resolvePending = resolve; }));
 
   const pending = app.loadInventory();
+  await new Promise((done) => setImmediate(done));
   app.clearInventoryState();
   resolvePending(json({ items: [dto()], total: 1, limit: 25, offset: 0 }));
   await pending;

@@ -35,6 +35,7 @@ export type StatusResult =
 
 export type ClaimFailureCode =
   | 'invalid'
+  | 'origin'
   | 'locked'
   | 'unavailable'
   | 'network'
@@ -90,6 +91,17 @@ export type StorageCheckResult =
 export type StorageApplyResult =
   | { ok: true; state: string; storage: StorageSummary }
   | { ok: false; code: StorageDiagnosticCode };
+
+/** The database the deployment already carries; never the URL itself. */
+export interface StorageStatus {
+  configured: boolean;
+  engine: string | null;
+}
+
+export type StorageStatusResult =
+  | { ok: true; status: StorageStatus }
+  | { ok: false; code: StorageDiagnosticCode };
+
 
 export interface OwnerInput {
   username: string;
@@ -411,6 +423,12 @@ export interface AiProviderInput {
   apiKey: string;
 }
 
+/** Models the provider itself listed for these credentials. */
+export type AiModelsResult =
+  | { ok: true; models: string[] }
+  | { ok: false; code: AiDiagnosticCode };
+
+
 export interface RequestOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -424,9 +442,11 @@ export interface SetupClient {
   claim(credential: string, options?: RequestOptions): Promise<ClaimResult>;
   getSession(options?: RequestOptions): Promise<SessionResult>;
   /** Probes a candidate database; drives no transition and keeps no URL. */
-  checkStorage(databaseUrl: string, options?: RequestOptions): Promise<StorageCheckResult>;
+  checkStorage(databaseUrl?: string, options?: RequestOptions): Promise<StorageCheckResult>;
   /** Migrates and claims the candidate database for this release mode. */
-  applyStorage(databaseUrl: string, options?: RequestOptions): Promise<StorageApplyResult>;
+  applyStorage(databaseUrl?: string, options?: RequestOptions): Promise<StorageApplyResult>;
+  /** The database the deployment already provides, without the URL. */
+  getStorageStatus(options?: RequestOptions): Promise<StorageStatusResult>;
   /** Creates the first owner. The password is an argument of this call only. */
   createOwner(input: OwnerInput, options?: RequestOptions): Promise<OwnerResult>;
   /** owner_ready -> configuring. Idempotent; the answer names the state and mode. */
@@ -471,6 +491,8 @@ export interface SetupClient {
   getInstallation(options?: RequestOptions): Promise<InstallationProbe>;
   /** One verification turn. The key lives in this call, never in the client. */
   configureAi(input: AiProviderInput, options?: RequestOptions): Promise<AiResult>;
+  /** Lists the provider's own models; stores nothing. */
+  discoverModels(input: { baseUrl: string; apiKey: string }, options?: RequestOptions): Promise<AiModelsResult>;
   deferAi(options?: RequestOptions): Promise<AiResult>;
   askAssistant(question: string, options?: RequestOptions): Promise<AssistantResult>;
   /** Ends this browser's setup session; the token is dropped with it. */
@@ -511,11 +533,19 @@ export async function resolveEntry(
   // Any other existing-instance answer may still carry a live setup session in
   // this browser (a reload after the claim), and that is the wizard's step.
   if (status.reason !== 'absent' && status.status) {
-    const session = await client.getSession({
-      signal: options.signal,
-      timeoutMs: Math.min(SESSION_PROBE_TIMEOUT_MS, options.timeoutMs ?? SESSION_PROBE_TIMEOUT_MS),
-    });
-    if (session.ok) return { view: 'wizard', status: status.status, session: session.session };
+    // The session cookie belongs to one browser. Another browser, or this one
+    // after the cookie is gone, still has an unfinished installation: claiming
+    // is not completing it. The wizard stays until the state is complete, and
+    // it asks for the credential again instead of falling through to the app.
+    if (status.status.state !== 'complete') {
+      const session = await client.getSession({
+        signal: options.signal,
+        timeoutMs: Math.min(SESSION_PROBE_TIMEOUT_MS, options.timeoutMs ?? SESSION_PROBE_TIMEOUT_MS),
+      });
+      return session.ok
+        ? { view: 'wizard', status: status.status, session: session.session }
+        : { view: 'wizard', status: status.status, session: null };
+    }
   }
   return { view: 'legacy', reason: 'installed' };
 }
@@ -1281,7 +1311,13 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     const attempts = integer(raw.attempts_remaining) ?? integer(raw.attemptsRemaining);
     const detail = detailOf(body);
     const status = response.status;
+    const errorCode = text(raw.error);
     if (status === 423 || status === 429) return { ok: false, code: 'locked', attemptsRemaining: attempts, detail };
+    // A rejected origin is the deployment's allowlist, not the typed credential.
+    // Mapping it to "invalid" made operators retype a correct credential.
+    if (status === 403 && (errorCode === 'origin_not_allowed' || errorCode === 'origin_not_configured')) {
+      return { ok: false, code: 'origin', attemptsRemaining: null, detail };
+    }
     if (status === 400 || status === 401 || status === 403 || status === 409 || status === 422) {
       return { ok: false, code: 'invalid', attemptsRemaining: attempts, detail };
     }
@@ -1318,7 +1354,7 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
   // never a field of the client, so it cannot be replayed by a re-render.
   async function storageWrite(
     path: string,
-    databaseUrl: string,
+    databaseUrl: string | undefined,
     timeoutMs: number,
     options: RequestOptions,
   ): Promise<{ ok: true; body: unknown } | { ok: false; code: StorageDiagnosticCode }> {
@@ -1328,7 +1364,7 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
       cache: 'no-store',
       redirect: 'error',
       headers: headers({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ database_url: databaseUrl }),
+      body: JSON.stringify(databaseUrl ? { database_url: databaseUrl } : {}),
       signal: options.signal,
     }, timeoutMs);
     if (!result.ok) return { ok: false, code: result.reason === 'timeout' ? 'timeout' : 'network' };
@@ -1338,7 +1374,26 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     return { ok: true, body };
   }
 
-  async function checkStorage(databaseUrl: string, options: RequestOptions = {}): Promise<StorageCheckResult> {
+  async function getStorageStatus(options: RequestOptions = {}): Promise<StorageStatusResult> {
+    const timeoutMs = options.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS;
+    const result = await transport('/storage', {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: { Accept: 'application/json' },
+      signal: options.signal,
+    }, timeoutMs);
+    if (!result.ok) return { ok: false, code: result.reason === 'timeout' ? 'timeout' : 'network' };
+    const response = result.response;
+    const body = await responseBody(response);
+    if (!response.ok) return { ok: false, code: diagnosticOfStorage(body, response.status) };
+    const raw = object(body);
+    if (!raw || typeof raw.configured !== 'boolean') return { ok: false, code: 'invalid-response' };
+    return { ok: true, status: { configured: raw.configured, engine: text(raw.engine) } };
+  }
+
+  async function checkStorage(databaseUrl?: string, options: RequestOptions = {}): Promise<StorageCheckResult> {
     const timeoutMs = options.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_STORAGE_TIMEOUT_MS;
     const outcome = await storageWrite('/storage/check', databaseUrl, timeoutMs, options);
     if (!outcome.ok) return outcome;
@@ -1347,7 +1402,7 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     return { ok: true, probe };
   }
 
-  async function applyStorage(databaseUrl: string, options: RequestOptions = {}): Promise<StorageApplyResult> {
+  async function applyStorage(databaseUrl?: string, options: RequestOptions = {}): Promise<StorageApplyResult> {
     const timeoutMs = options.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_STORAGE_TIMEOUT_MS;
     const outcome = await storageWrite('/storage', databaseUrl, timeoutMs, options);
     if (!outcome.ok) return outcome;
@@ -1699,6 +1754,33 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     }, timeoutMs, options);
   }
 
+  async function discoverModels(
+    input: { baseUrl: string; apiKey: string },
+    options: RequestOptions = {},
+  ): Promise<AiModelsResult> {
+    const timeoutMs = options.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_AI_TIMEOUT_MS;
+    const result = await transport('/ai/models', {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ base_url: input.baseUrl.trim(), api_key: input.apiKey }),
+      signal: options.signal,
+    }, timeoutMs);
+    if (!result.ok) return { ok: false, code: result.reason === 'timeout' ? 'timeout' : 'network' };
+    const response = result.response;
+    const body = await responseBody(response);
+    if (!response.ok) return { ok: false, code: diagnosticOf(body, response.status) };
+    const raw = object(body);
+    const listed = Array.isArray(raw?.models)
+      ? raw.models.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+      : [];
+    const models = Array.from(new Set(listed.map((entry) => entry.trim())));
+    if (!models.length) return { ok: false, code: 'invalid-response' };
+    return { ok: true, models };
+  }
+
   async function deferAi(options: RequestOptions = {}): Promise<AiResult> {
     const timeoutMs = options.timeoutMs ?? defaults.timeoutMs ?? DEFAULT_WRITE_TIMEOUT_MS;
     return aiWrite('/ai/defer', undefined, timeoutMs, options);
@@ -1747,6 +1829,7 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     getSession,
     checkStorage,
     applyStorage,
+    getStorageStatus,
     createOwner,
     startConfiguration,
     getOverview,
@@ -1761,6 +1844,7 @@ export function createSetupClient(defaults: { fetch?: FetchLike; timeoutMs?: num
     complete,
     getInstallation,
     configureAi,
+    discoverModels,
     deferAi,
     askAssistant,
     logout,

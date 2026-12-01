@@ -39,7 +39,16 @@
 
   function formatDate(value) {
     const raw = text(value);
-    return raw ? (window.ItsmI18n ? window.ItsmI18n.formatDate(raw) : raw) : t('ui.warranty.no_date');
+    if (!raw) return t('ui.warranty.no_date');
+    // The server sends date-only values (YYYY-MM-DD). Parsed as UTC midnight,
+    // they render as the previous day in negative-offset zones, so anchor them
+    // at local noon before formatting.
+    const anchored = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw + 'T12:00:00' : raw;
+    // Two-digit day and month keep the table aligned and match the ISO-ordered
+    // data the server returns; the locale still decides the separator order.
+    return window.ItsmI18n
+      ? window.ItsmI18n.formatDate(anchored, { day: '2-digit', month: '2-digit', year: 'numeric' })
+      : anchored;
   }
 
   function formatSize(bytes) {
@@ -266,7 +275,7 @@
   /* The editor dialog keeps the original single-column form and its month-end
    * preview. The preview is local arithmetic; only the server value is stored. */
   const editorTemplate = `
-    <modal-shell :open="editing" :title="t('ui.warranty.editor_title')" :eyebrow="warrantyAssetId" size="wide" @close="closeEditor">
+    <modal-shell :open="editing" :title="t('ui.warranty.editor_title')" size="wide" @close="closeEditor">
       <form id="warranty-edit-form" data-od-id="warranty-edit-form" class="warranty-form" @submit.prevent="saveEditor()">
         <p>{{ t('ui.warranty.editor_scope', { name: warrantyAssetLabel }) }}</p>
         <label class="doc-field">{{ t('ui.warranty.editor_provider') }}<input v-model="draft.provider" required maxlength="160" :placeholder="t('ui.warranty.editor_provider_placeholder')"></label>
@@ -277,7 +286,7 @@
         <label v-if="draft.mode === 'date'" class="doc-field">{{ t('ui.warranty.editor_until') }}<input type="date" v-model="draft.until" :min="draft.purchase" required></label>
         <div v-else class="doc-form-grid">
           <label class="doc-field">{{ t('ui.warranty.editor_months') }}<input type="number" v-model.number="draft.months" min="1" max="1200" required></label>
-          <div class="warranty-calculated"><span>{{ t('ui.warranty.editor_calculated') }}</span><strong>{{ previewExpiry(draft) || t('ui.warranty.editor_pick_purchase') }}</strong></div>
+          <div class="warranty-calculated"><span>{{ t('ui.warranty.editor_calculated') }}</span><strong>{{ previewExpiry(draft) ? date(previewExpiry(draft)) : t('ui.warranty.editor_pick_purchase') }}</strong></div>
         </div>
         <label class="doc-field">{{ t('ui.warranty.editor_status') }}<select v-model="draft.status"><option value="active">{{ t('ui.warranty.status.active') }}</option><option value="claimed">{{ t('ui.warranty.status.claimed') }}</option><option value="cancelled">{{ t('ui.warranty.status.cancelled') }}</option><option value="unknown">{{ t('ui.warranty.status.unknown') }}</option></select></label>
         <label class="doc-field">{{ t('ui.warranty.editor_note') }}<textarea v-model="draft.note" maxlength="2000" :placeholder="t('ui.warranty.note_placeholder')"></textarea></label>
@@ -400,6 +409,13 @@
       loaded() {
         return !!(this.detail && this.detail.assetId === this.warrantyAssetId && this.detail.loaded);
       },
+      // Una garantía sin fecha, proveedor, compra, duración ni comprobante no
+      // tiene nada que mostrar: el panel dice "Sin garantía" una sola vez.
+      noWarranty() {
+        if (this.server && !this.loaded) return false;
+        const w = this.w || {};
+        return !w.until && !w.provider && !w.purchase && !w.months && !w.receiptId && !w.note;
+      },
       expiringDays() {
         const prefs = this.app.phase6 && this.app.phase6.warrantyPrefs;
         return prefs && prefs.loaded ? prefs.expiringDays : null;
@@ -430,7 +446,10 @@
       async reload() {
         if (!this.server || !this.warrantyAssetId || !this.app.phase6CanView) return false;
         const ok = await this.app.loadAssetWarranty(this.warrantyAssetId);
-        if (this.app.phase6CanEdit) this.app.loadAssetAttachments(this.warrantyAssetId);
+        // Only a linked receipt needs the attachment list; the editor loads it
+        // again when it opens. Most assets have no coverage at all, so this
+        // keeps one request out of every asset view.
+        if (this.app.phase6CanEdit && this.item && this.item.receiptId) this.app.loadAssetAttachments(this.warrantyAssetId);
         return ok;
       }
     },
@@ -438,16 +457,17 @@
       <section class="operations-panel warranty-asset-panel" data-od-id="asset-warranty-panel">
         <header class="panel-head">
           <div><p class="eyebrow">{{ t('ui.warranty.eyebrow') }}</p><h2>{{ t('ui.warranty.panel_title') }}</h2></div>
-          <button v-if="canEdit" class="btn btn--secondary btn--small" type="button" @click="startEdit">{{ t('ui.warranty.edit') }}</button>
+          <button v-if="canEdit" class="btn btn--secondary btn--small" type="button" @click="startEdit">{{ noWarranty ? t('ui.warranty.register') : t('ui.warranty.edit') }}</button>
         </header>
         <p v-if="loading" class="config-note" role="status">{{ t('ui.warranty.loading') }}</p>
         <p v-else-if="detailError" class="field__error" role="alert">{{ detailError }}</p>
         <p v-if="!server" class="config-note">{{ t('ui.warranty.demo_note') }}</p>
-        <div class="warranty-asset-body">
+        <p v-if="noWarranty" class="config-note">{{ t('ui.warranty.none_short') }}</p>
+        <div v-else class="warranty-asset-body">
           <div class="warranty-status-card">
             <span :class="['status-pill','status--'+state.tone]">{{ state.label }}</span>
             <strong v-if="state.days !== null">{{ stateDaysLabel }}</strong>
-            <p v-if="server && expiringDays">{{ t('ui.warranty.expiring_notice', { count: expiringDays }) }}.</p>
+            <p v-if="server && expiringDays && w.until">{{ t('ui.warranty.expiring_notice', { count: expiringDays }) }}.</p>
             <p v-else-if="server">{{ t('ui.warranty.calculated') }}</p>
           </div>
           <dl class="doc-facts">
@@ -458,9 +478,9 @@
             <div v-if="w.status"><dt>{{ t('ui.warranty.registered_status') }}</dt><dd>{{ statusLabel(w.status) }}</dd></div>
           </dl>
         </div>
-        <p v-if="server && loaded && !item" class="config-note">{{ t('ui.warranty.none_registered') }}</p>
+        <p v-if="server && loaded && !item && !noWarranty" class="config-note">{{ t('ui.warranty.none_registered') }}</p>
         <p v-if="w.note" class="warranty-note">{{ w.note }}</p>
-        <div class="warranty-asset-receipts">
+        <div v-if="!noWarranty" class="warranty-asset-receipts">
           <span class="doc-help">{{ t('ui.warranty.receipt_count', { count: w.receiptId ? 1 : 0 }) }}</span>
           <button v-if="receipt()" class="btn btn--ghost btn--small" type="button" @click="downloadReceipt"><app-icon name="file-text"></app-icon>{{ receipt().filename }}</button>
           <p v-if="server && !w.receiptId" class="doc-help">{{ t('ui.warranty.receipt_none_linked') }}</p>
@@ -481,7 +501,10 @@
         category: this.app.warrantyPrefs ? this.app.warrantyPrefs.category : 'all',
         includeRetired: !!(this.app.warrantyPrefs && this.app.warrantyPrefs.includeRetired),
         provider: 'all',
-        editRow: null
+        editRow: null,
+        // Warranty rows carry only the asset id; names for assets outside the
+        // loaded inventory page are resolved once through the asset endpoint.
+        assetCache: {}
       };
     },
     computed: {
@@ -523,7 +546,7 @@
         return this.items
           .filter((row) => {
             const asset = this.assetOf(row);
-            if (this.site !== 'all' && (!asset || asset.site !== this.site)) return false;
+            if (this.site !== 'all' && (!asset || (asset.siteId || asset.site) !== this.site)) return false;
             if (this.category !== 'all' && (!asset || asset.category !== this.category)) return false;
             if (this.includeRetired === false && asset && asset.retired) return false;
             if (this.provider !== 'all' && text(row.supplier) !== this.provider) return false;
@@ -537,23 +560,45 @@
       metrics() {
         localeRevision();
         const days = this.app.phase6.warrantyPrefs.expiringDays;
+        const unknown = this.counts.unknown;
         return [
-          { id: '', cov: '', label: t('ui.warranty.metric_all'), description: t('ui.warranty.metric_all_note') },
+          { id: '', cov: '', label: t('ui.warranty.metric_all'), description: unknown
+            ? t('ui.warranty.metric_all_note_unknown', { count: unknown })
+            : t('ui.warranty.metric_all_note') },
           { id: 'current', cov: 'current', label: t('ui.warranty.metric_current'), description: t('ui.warranty.metric_current_note') },
           { id: 'expiring', cov: 'expiring', label: t('ui.warranty.metric_expiring'), description: t('ui.warranty.metric_expiring_note', { count: days }) },
           { id: 'expired', cov: 'expired', label: t('ui.warranty.metric_expired'), description: t('ui.warranty.metric_expired_note') }
         ];
-      },
-      loadedNote() {
-        return t('ui.warranty.loaded_note', { count: this.counts.all });
       }
     },
     created() {
       if (this.app.phase6CanView) this.reload();
     },
+    watch: {
+      items() { this.resolveAssets(); },
+      'app.inventoryItems'() { this.resolveAssets(); }
+    },
     methods: {
       t,
       date: formatDate,
+      /* Resolves the names of warranty assets that are not on the loaded
+       * inventory page, once per id, so the table never prints a raw UUID. */
+      resolveAssets() {
+        const vm = this.app;
+        const known = Array.isArray(vm.inventoryItems) ? vm.inventoryItems : [];
+        const current = vm.currentAsset;
+        this.items.forEach((row) => {
+          const id = text(row && row.assetId);
+          if (!id || this.assetCache[id] !== undefined) return;
+          if (known.some((entry) => entry && entry.id === id) || (current && current.id === id)) return;
+          this.assetCache[id] = 'pending';
+          Promise.resolve(window.AssetAccess.request(vm, '/assets/' + encodeURIComponent(id)))
+            .then((dto) => {
+              this.assetCache[id] = typeof vm.inventoryMapAsset === 'function' ? vm.inventoryMapAsset(dto) : null;
+            })
+            .catch(() => { this.assetCache[id] = null; });
+        });
+      },
       coverageLabel(value) {
         return coverageLabelOf(value);
       },
@@ -569,12 +614,15 @@
         if (found) return found;
         const current = this.app.currentAsset;
         if (current && current.id === id) return current;
-        return null;
+        const cached = this.assetCache[id];
+        return cached && cached !== 'pending' ? cached : null;
       },
       assetLabel(row) {
         const found = this.assetOf(row);
-        if (!found) return text(row && row.assetId) || text(row);
-        return found.name ? found.name : found.id;
+        if (found) return found.name || found.code || found.id;
+        const id = row && typeof row === 'object' ? text(row.assetId) : text(row);
+        if (this.assetCache[id] === 'pending') return t('ui.warranty.asset_loading');
+        return t('ui.warranty.asset_unknown');
       },
       daysLabel(row) {
         localeRevision();
@@ -616,9 +664,8 @@
       <section class="page warranties-page" data-od-id="warranties-center">
         <header class="page-head">
           <div><p class="eyebrow">{{ t('ui.warranty.lifecycle') }}</p><h1>{{ t('ui.warranty.center_title') }}</h1></div>
-          <div class="doc-inline"><a class="btn btn--secondary" href="#/configuracion/garantias"><app-icon name="sliders"></app-icon>{{ t('ui.warranty.preferences') }}</a><button class="btn btn--primary" type="button" disabled aria-describedby="warranty-report-note">{{ t('ui.warranty.report') }}</button></div>
+          <div class="doc-inline"><a class="btn btn--secondary" href="#/configuracion/garantias"><app-icon name="sliders"></app-icon>{{ t('ui.warranty.preferences') }}</a></div>
         </header>
-        <p id="warranty-report-note" class="doc-help">{{ t('ui.warranty.report_note') }}</p>
         <div class="warranty-metrics">
           <button v-for="m in metrics" :key="m.id" type="button" :class="['warranty-metric',{'is-active':filter===m.cov}]" :aria-pressed="filter===m.cov" @click="setCoverage(m.cov)"><span>{{ m.label }}</span><strong class="mono">{{ counts[m.cov || 'all'] }}</strong><small>{{ m.description }}</small></button>
         </div>
@@ -630,18 +677,17 @@
           <label class="doc-field"><span class="sr-only">{{ t('ui.asset.common.category') }}</span><select v-model="category"><option value="all">{{ t('ui.warranty.all_categories') }}</option><option v-for="c in app.categories" :key="c.id" :value="c.id">{{ c.label }}</option></select></label>
           <label class="doc-field"><span class="sr-only">{{ t('ui.warranty.provider') }}</span><select v-model="provider"><option value="all">{{ t('ui.warranty.all_providers') }}</option><option v-for="p in providers" :key="p" :value="p">{{ p }}</option></select></label>
         </div>
-        <p class="doc-help">{{ t('ui.warranty.filters_note') }}</p>
         </div>
         <div class="results-bar"><p>{{ t('ui.warranty.results', { shown: rows.length, total: counts.all }) }}</p><button class="text-button" type="button" :aria-pressed="filter==='unknown'" @click="setCoverage(filter==='unknown'?'':'unknown')">{{ t('ui.warranty.coverage.unknown') }} <span class="mono">{{ counts.unknown }}</span></button></div>
         <p v-if="state.loading" class="config-note" role="status">{{ t('ui.warranty.loading_list') }}</p>
         <p v-else-if="state.error" class="field__error" role="alert">{{ state.error }}</p>
         <div class="table-panel">
           <table class="asset-table warranty-table">
-            <thead><tr><th>{{ t('ui.warranty.col_asset') }}</th><th>{{ t('ui.warranty.col_provider') }}</th><th>{{ t('ui.warranty.col_expiry') }}</th><th>{{ t('ui.warranty.col_coverage') }}</th><th>{{ t('ui.warranty.col_receipt') }}</th><th></th></tr></thead>
+            <thead><tr><th>{{ t('ui.warranty.col_asset') }}</th><th>{{ t('ui.warranty.col_provider') }}</th><th>{{ t('ui.warranty.col_expiry') }}</th><th>{{ t('ui.warranty.col_coverage') }}</th><th>{{ t('ui.warranty.col_receipt') }}</th><th><span class="sr-only">{{ t('ui.warranty.col_actions') }}</span></th></tr></thead>
             <tbody>
               <tr v-for="row in rows" :key="row.assetId">
-                <td :data-label="t('ui.warranty.col_asset')"><a :href="'#/activo/'+row.assetId" class="asset-name">{{ assetLabel(row) }}</a><span class="cell-note mono">{{ row.assetId }}</span></td>
-                <td :data-label="t('ui.warranty.col_provider')"><strong>{{ row.supplier || t('ui.warranty.unspecified') }}</strong><span class="cell-note">{{ date(row.purchaseDate) }}</span></td>
+                <td :data-label="t('ui.warranty.col_asset')"><a :href="'#/activo/'+row.assetId" class="asset-name">{{ assetLabel(row) }}</a><span v-if="assetOf(row) && assetOf(row).code" class="cell-note mono">{{ assetOf(row).code }}</span></td>
+                <td :data-label="t('ui.warranty.col_provider')"><strong>{{ row.supplier || t('ui.warranty.unspecified') }}</strong><span class="cell-note">{{ row.purchaseDate ? t('ui.warranty.purchased_on', { date: date(row.purchaseDate) }) : t('ui.warranty.purchased_none') }}</span></td>
                 <td :data-label="t('ui.warranty.col_expiry')"><span class="mono">{{ date(row.expiresOn) }}</span><span class="cell-note" v-if="status(row).days !== null">{{ daysLabel(row) }}</span></td>
                 <td :data-label="t('ui.warranty.col_coverage')"><span :class="['status-pill','status--'+status(row).tone]">{{ status(row).label }}</span></td>
                 <td :data-label="t('ui.warranty.col_receipt')"><span class="cell-note">{{ receiptsLabel(row) }}</span></td>
@@ -652,7 +698,6 @@
           </table>
         </div>
         <button v-if="state.hasMore" class="btn btn--secondary btn--small" type="button" :disabled="state.loading" @click="loadMore">{{ t('ui.warranty.load_more') }}</button>
-        <p class="doc-help warranty-bottom-note">{{ loadedNote }} {{ t('ui.warranty.bottom_note') }}</p>
         </div>
         ${editorTemplate}
       </section>
@@ -738,9 +783,9 @@
     },
     template: `
       <section class="config-section doc-settings" data-od-id="warranty-settings">
-        <header class="config-section-head"><p class="eyebrow">{{ t('ui.warranty.eyebrow') }}</p><h2>{{ t('ui.warranty.settings_title') }}</h2><p>{{ t('ui.warranty.settings_lead') }}</p></header>
+        <header class="config-section-head"><h2>{{ t('ui.warranty.settings_title') }}</h2><p>{{ t('ui.warranty.settings_lead') }}</p></header>
         <form class="warranty-settings-form" @submit.prevent="save" @input="dirty=true;saved=false" @change="dirty=true;saved=false">
-          <label class="doc-field">{{ t('ui.warranty.settings_window') }}<select v-model.number="days" :disabled="!canEdit"><option v-for="option in dayOptions" :key="option" :value="option">{{ t('ui.warranty.settings_window_option', { count: option }) }}</option></select><small class="doc-help">{{ t('ui.warranty.settings_window_hint') }}</small></label>
+          <label class="doc-field">{{ t('ui.warranty.settings_window') }}<select v-model.number="days" :disabled="!canEdit"><option v-for="option in dayOptions" :key="option" :value="option">{{ t('ui.warranty.settings_window_option', { count: option }) }}</option></select></label>
           <div class="doc-form-grid">
             <label class="doc-field">{{ t('ui.warranty.settings_site') }}<select v-model="app.warrantyPrefs.site"><option value="all">{{ t('ui.warranty.settings_all') }}</option><option v-for="s in app.sites" :key="s.id" :value="s.id">{{ s.label }}</option></select></label>
             <label class="doc-field">{{ t('ui.warranty.settings_category') }}<select v-model="app.warrantyPrefs.category"><option value="all">{{ t('ui.warranty.settings_all') }}</option><option v-for="c in app.categories" :key="c.id" :value="c.id">{{ c.label }}</option></select></label>

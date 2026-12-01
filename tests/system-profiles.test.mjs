@@ -234,24 +234,24 @@ test('a role without system.view sees no system controls and makes no request', 
   await ui.settle();
   assert.equal(ui.calls.length, 0);
   const text = nodeText(ui.mount.root);
-  assert.match(text, /no tiene el permiso para ver el sistema/);
+  assert.match(text, /no puede ver el sistema/);
   assert.equal(findNode(ui.mount.root, (node) => node.tag === 'button'), null);
 });
 
 test('view-only access reads status, configuration and providers, never modules', async () => {
   const ui = systemSurface({ can: (permission) => permission === 'system.view' });
   await ui.settle();
-  assert.deepEqual(ui.calls.map((call) => call.path).sort(), ['/system/configuration', '/system/providers', '/system/status']);
+  assert.deepEqual(ui.calls.map((call) => call.path).sort(), ['/system/configuration', '/system/providers', '/system/providers/models?provider=openai', '/system/status']);
   assert.ok(ui.calls.every((call) => call.method === 'GET'));
   const text = nodeText(ui.mount.root);
   assert.match(text, /ITSM Asset/);
   assert.match(text, /Preparado/);
   assert.match(text, /Base de datos/);
-  assert.match(text, /requiere el permiso de módulos del sistema/);
-  assert.match(text, /requiere el permiso de configuración del despliegue/);
-  assert.match(text, /requiere el permiso de proveedores de IA/);
+  assert.match(text, /permiso de módulos/);
+  assert.match(text, /permiso de configuración/);
+  assert.match(text, /Cambiar el proveedor requiere permiso/);
   assert.match(text, /Comprobar despliegue/);
-  assert.match(text, /solo puede consultar el estado/);
+  assert.match(text, /solo puede ver el estado/);
   assert.equal(findNode(ui.mount.root, (node) => node.tag === 'button' && nodeText(node).includes('Guardar preferencias')), null);
   assert.equal(findNode(ui.mount.root, (node) => node.tag === 'button' && nodeText(node).includes('Crear respaldo')), null);
 });
@@ -262,7 +262,7 @@ test('the status panel never presents an unconfigured executor as ready', async 
   });
   await ui.settle();
   const text = nodeText(ui.mount.root);
-  assert.match(text, /Sin ejecutor externo configurado/);
+  assert.match(text, /Las operaciones no están disponibles/);
   assert.match(text, /sin configurar/);
   assert.match(text, /No preparado/);
   assert.doesNotMatch(text, /ejecutor externo: configurado/);
@@ -336,6 +336,21 @@ test('a selected-only provider response still presents the installed default', a
   assert.equal(byId(ui.mount.root, 'system-provider-model').props.value, 'gpt-4o-mini');
 });
 
+test('the model select offers the models the provider announces', async () => {
+  const ui = systemSurface({
+    request: ({ path }) => path === '/system/providers/models?provider=openai'
+      ? { provider: 'openai', models: ['gpt-4o-mini', 'o3-mini'] }
+      : undefined
+  });
+  await ui.settle();
+  const select = byId(ui.mount.root, 'system-provider-model');
+  assert.ok(select, 'model select is rendered');
+  assert.equal(select.tag, 'select');
+  const values = collectNodes(select, (node) => node.tag === 'option').map((node) => node.props.value);
+  assert.deepEqual(values, ['gpt-4o-mini', 'o3-mini', '__other__']);
+  assert.equal(select.props.value, 'gpt-4o-mini');
+});
+
 test('provider selection saves only provider and model, never credentials', async () => {
   const ui = systemSurface();
   await ui.settle();
@@ -361,7 +376,7 @@ test('module mutation uses the system modules endpoint and leaves the official m
   const officialRow = findNode(ui.mount.root, (node) => node.props && String(node.props.class).includes('agent-module'));
   assert.ok(officialRow);
   assert.equal(collectNodes(ui.mount.root, (node) => node.tag === 'button' && nodeText(node).includes('Deshabilitar módulo')).length, 1);
-  assert.match(nodeText(ui.mount.root), /no se deshabilita aquí/);
+  assert.match(nodeText(ui.mount.root), /no se desactiva/);
   click(ui.mount.root, 'Deshabilitar módulo');
   await ui.settle();
   const patch = ui.calls.find((call) => call.path.startsWith('/system/modules/') && call.method === 'PATCH');
@@ -396,7 +411,7 @@ test('a configured executor runs the fixed backup action and shows its reference
   assert.match(text, /Completado/);
   assert.match(text, /Respaldo creado\./);
   assert.match(text, /backup-2026-01-02/);
-  assert.match(text, /Código de salida: 0/);
+  assert.doesNotMatch(text, /Código de salida/);
 });
 
 test('an unavailable executor disables update and backup and never posts', async () => {
@@ -410,7 +425,7 @@ test('an unavailable executor disables update and backup and never posts', async
   click(ui.mount.root, 'Preparar actualización');
   await ui.settle();
   assert.equal(ui.calls.filter((call) => call.path === '/system/operations').length, 0);
-  assert.match(nodeText(ui.mount.root), /El ejecutor externo no está disponible: El socket del ejecutor no responde\./);
+  assert.match(nodeText(ui.mount.root), /No disponible: El socket del ejecutor no responde\./);
 });
 
 test('logout aborts in-flight reads and discards their late payloads', async () => {
@@ -437,14 +452,18 @@ test('logout aborts in-flight reads and discards their late payloads', async () 
 });
 
 test('server role metadata, not role ids, marks built-in roles', async () => {
-  const { app, mount, settle } = setup();
+  const { app, c, mount, settle } = setup();
   app.security.roles = roleFixture().map((role) => Object.assign({}, role, { builtIn: role.id === 'superadmin' }));
   const mounted = mount('AccessSecurity', { app });
   await settle();
   const text = nodeText(mounted.root);
   assert.match(text, /Superadmin/);
   assert.match(text, /Admin/);
-  const baseBadges = collectNodes(mounted.root, (node) => node.props && String(node.props.class || '').includes('role-badge') && String(node.text || '').trim() === 'Base');
+  // The badge copy comes from the catalog, so the guard counts the badge by
+  // the key's text instead of a literal that the copy sweep may rename.
+  const badgeText = c.ItsmI18n.t('ui.access.role_builtin');
+  assert.ok(badgeText && badgeText !== 'ui.access.role_builtin', 'the badge key resolves in the catalog');
+  const baseBadges = collectNodes(mounted.root, (node) => node.props && String(node.props.class || '').includes('role-badge') && String(node.text || '').trim() === badgeText);
   assert.equal(baseBadges.length, 1, 'only the server-flagged role is a base role');
 });
 
@@ -506,8 +525,8 @@ test('IA administration is gated by system.providers while chat preference stays
   const preferenceOnly = agentSurface((permission) => permission === 'assets.view' || permission === 'config.integrations');
   await preferenceOnly.settle();
   const preferenceText = nodeText(preferenceOnly.mount.root);
-  assert.match(preferenceText, /Preferencia del chat/);
-  assert.match(preferenceText, /requiere el permiso de proveedores de IA del sistema/);
+  assert.match(preferenceText, /Para conversar/);
+  assert.match(preferenceText, /no puede administrar proveedores de IA/);
   assert.equal(preferenceOnly.calls.some((call) => call.path === '/agent/integrations'), false);
   assert.ok(preferenceOnly.calls.some((call) => call.path === '/agent/engines'), 'the chat preference still loads engines');
 
@@ -515,7 +534,7 @@ test('IA administration is gated by system.providers while chat preference stays
   await providerAdmin.settle();
   const adminText = nodeText(providerAdmin.mount.root);
   assert.match(adminText, /Catálogo compartido/);
-  assert.match(adminText, /Cambiar módulos requiere el permiso de módulos del sistema/);
+  assert.match(adminText, /Cambiar módulos requiere permiso de administración/);
   assert.equal(findNode(providerAdmin.mount.root, (node) => node.tag === 'button' && nodeText(node).includes('Deshabilitar módulo')), null);
 
   const fullAdmin = agentSurface((permission) => permission === 'system.providers' || permission === 'system.modules');

@@ -28,7 +28,7 @@ test('login and integration errors render in both locales', async () => {
   app.assetConfig = configDialog(null);
   app.assetConfigErrors = { anydeskId: '', rmmAgentId: '', general: '' };
   assert.equal(await methods.saveAssetConfig.call(app), false);
-  assert.equal(app.assetConfigErrors.general, 'No se ha encontrado el activo en el servidor.');
+  assert.equal(app.assetConfigErrors.general, 'No se encontró el activo.');
 
   app.assetConfig = configDialog({ id: 'x', serverAsset: {} });
   app.assetConfigErrors = { anydeskId: '', rmmAgentId: '', general: '' };
@@ -42,7 +42,7 @@ test('login and integration errors render in both locales', async () => {
   app.assetConfig = configDialog(null);
   app.assetConfigErrors = { anydeskId: '', rmmAgentId: '', general: '' };
   await methods.saveAssetConfig.call(app);
-  assert.equal(app.assetConfigErrors.general, 'The asset was not found on the server.');
+  assert.equal(app.assetConfigErrors.general, 'The asset was not found.');
   app.assetConfig = configDialog({ id: 'x', serverAsset: {} });
   app.assetConfigErrors = { anydeskId: '', rmmAgentId: '', general: '' };
   await methods.saveAssetConfig.call(app);

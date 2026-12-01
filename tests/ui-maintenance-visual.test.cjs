@@ -99,7 +99,7 @@ test('a failed estate count is painted as unknown instead of as the filtered cli
   await s.settle();
   await debounce();
   await s.settle();
-  for (const key of ['overdue', 'upcoming', 'inProgress', 'openInterventions', 'openIncidents', 'criticalIncidents', 'plans']) {
+  for (const key of ['overdue', 'upcoming', 'inProgress', 'openInterventions', 'openIncidents', 'criticalIncidents', 'incidents', 'plans']) {
     s.app.maintenanceApi.overview[key] = null;
   }
   await s.settle();
@@ -149,8 +149,8 @@ test('a partial estate count failure is reported and retryable, not silently kep
   assert.doesNotMatch(overview.errorKey, /upstream unavailable/,
     'raw server text is never stored, let alone painted');
   assert.equal(center.instance.kpis.find((item) => item.id === 'soon').display, '—');
-  assert.equal(center.instance.kpis.find((item) => item.id === 'overdue').display, '01',
-    'a count that did arrive is still painted');
+  assert.equal(center.instance.kpis.find((item) => item.id === 'overdue').display, '1',
+    'a count that did arrive is still painted, without a zero-padded prefix');
   const alert = s.c.ItsmI18n.t('ui.errors.unavailable');
   assert.ok(textContent(center.root).includes(alert),
     'the surface says the counts are unavailable');
@@ -161,7 +161,7 @@ test('a partial estate count failure is reported and retryable, not silently kep
   assert.equal(overview.loaded, true);
   assert.equal(overview.error, '');
   assert.equal(overview.errorKey, '');
-  assert.equal(center.instance.kpis.find((item) => item.id === 'soon').display, '01');
+  assert.equal(center.instance.kpis.find((item) => item.id === 'soon').display, '1');
   assert.ok(!textContent(center.root).includes(alert), 'the alert clears once the counts arrive');
   assert.deepEqual(s.errors, []);
   center.unmount();
@@ -263,12 +263,13 @@ test('the KPI cards keep the whole-estate counts while a view filter is applied'
     const className = (node.props && node.props.class) || node.class || '';
     return typeof className === 'string' && className.split(' ').includes('maint-kpi');
   })[0];
-  assert.match(textContent(kpi()), /01/, 'the estate count is painted before filtering');
+  assert.equal(center.instance.kpis[0].display, '1', 'the estate count is painted before filtering');
+  assert.doesNotMatch(textContent(kpi()), /\b01\b/, 'counters carry no zero padding');
   s.app.maintenanceApi.plans.items = [];
   s.app.maintenanceApi.interventions.items = [];
   s.app.maintenanceApi.incidents.items = [];
   await s.settle();
-  assert.match(textContent(kpi()), /01/, 'a filtered empty page does not rewrite the estate count');
+  assert.equal(center.instance.kpis[0].display, '1', 'a filtered empty page does not rewrite the estate count');
   assert.equal(center.instance.kpis.find((item) => item.id === 'overdue').value, 1);
   assert.deepEqual(s.errors, []);
   center.unmount();
@@ -292,7 +293,8 @@ test('a KPI click keeps the due filter it asked for and paints as selected', asy
   center.instance.setView('interventions');
   await s.settle();
   assert.equal(center.instance.filters.state, '', 'switching tabs still clears the KPI filter');
-  assert.equal(center.instance.activeKpi, '');
+  assert.equal(center.instance.activeKpi, 'progress',
+    'the open-jobs card stays active because it counts the whole tab, not a subset');
   assert.deepEqual(s.errors, []);
   center.unmount();
 });

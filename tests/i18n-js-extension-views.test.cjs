@@ -75,8 +75,8 @@ test('extension view descriptions and values follow the active locale', async ()
   const en = (await views('en')).c.ExtensionViews;
   assert.equal(es.describeView({ kind: 'table', operation: 'records' }), 'Tabla declarativa sobre records.');
   assert.equal(en.describeView({ kind: 'table', operation: 'records' }), 'A declarative table over records.');
-  assert.equal(es.describeView({ kind: 'isolated', component: 'DemoPanel' }), 'Código aislado en un marco sin sesión (DemoPanel).');
-  assert.equal(en.describeView({ kind: 'isolated', component: 'DemoPanel' }), 'Isolated code in a sessionless frame (DemoPanel).');
+  assert.equal(es.describeView({ kind: 'isolated', component: 'DemoPanel' }), 'Vista propia (DemoPanel).');
+  assert.equal(en.describeView({ kind: 'isolated', component: 'DemoPanel' }), 'Its own view (DemoPanel).');
   assert.equal(es.describeView(null), 'Sin vista declarada.');
   assert.equal(en.describeView(null), 'No declared view.');
   assert.equal(es.formatValue(true, 'boolean'), 'Sí');

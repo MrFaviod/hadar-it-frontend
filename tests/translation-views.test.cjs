@@ -269,7 +269,7 @@ test('T7 registers the shipped ui source catalog with its catalogs and context',
   assert.ok(body.catalogs.es['ui.translations.title'], 'the Spanish source catalog is sent');
   assert.ok(body.catalogs.en['ui.translations.title'], 'the English catalog is sent for parity checks');
   assert.ok(body.context['ui.translations.title'], 'the translator context is sent');
-  assert.match(textContent(ui.root), /5735 claves/, 'the registered key count is reported');
+  assert.match(textContent(ui.root), /Textos de la interfaz registrados: 5735/, 'the registered key count is reported');
   ui.unmount();
 
   // A remount with the same shipped catalogs must not repeat the idempotent write.
@@ -466,7 +466,7 @@ test('T7 a view-only account reads coverage but gets no write actions', async ()
   assert.ok(buttonByText(ui.root, 'Exportar'), 'export only needs system.view');
 
   const copy = textContent(ui.root);
-  assert.match(copy, /hace falta system\.configure/, 'the read-only boundary is stated');
+  assert.match(copy, /hace falta permiso de configuración/, 'the read-only boundary is stated');
   assert.match(copy, /Cobertura por idioma/, 'coverage is still readable');
 
   assert.deepEqual(s.errors, []);
@@ -691,20 +691,20 @@ test('T7 the registration notice follows the active locale and clears after a su
   stubFetch(s, table);
   const ui = await mountSection(s);
 
-  assert.match(textContent(ui.root), /No se pudo registrar el catálogo de la interfaz/, 'the failure is reported in Spanish');
+  assert.match(textContent(ui.root), /No se pudieron registrar los textos de la interfaz/, 'the failure is reported in Spanish');
 
   s.c.ItsmI18n.setLocale('en');
   await s.settle();
   await s.settle();
   const english = textContent(ui.root);
-  assert.match(english, /The interface catalog could not be registered/, 'the notice is retranslated with the active locale');
+  assert.match(english, /The interface texts could not be registered/, 'the notice is retranslated with the active locale');
   assert.ok(!/No se pudo registrar/.test(english), 'the stored Spanish sentence is not kept');
 
   registration = () => respond({ source: 'ui', changed: false, digest: 'a'.repeat(64), revision: 12, locales: ['es', 'en'], keys: 5735 });
   await ui.instance.registerSource();
   await s.settle();
   const recovered = textContent(ui.root);
-  assert.match(recovered, /The interface catalog was already registered/, 'a successful retry clears the failure');
+  assert.match(recovered, /The interface texts were already registered/, 'a successful retry clears the failure');
   assert.ok(!/could not be registered/.test(recovered), 'no stale failure survives the retry');
 
   assert.deepEqual(s.errors, []);
@@ -725,13 +725,13 @@ test('T7 the announced registration follows the active locale after a locale swi
   assert.ok(live, 'the outcome is announced through the live status region');
   assert.equal(live.props.role, 'status', 'the region is a status live region');
   assert.equal(live.props['aria-live'], 'polite', 'the announcement is polite');
-  assert.match(textContent(live), /Catálogo de la interfaz registrado/, 'the outcome is announced in the mount locale');
+  assert.match(textContent(live), /Textos de la interfaz registrados/, 'the outcome is announced in the mount locale');
 
   s.c.ItsmI18n.setLocale('en');
   await s.settle();
   await s.settle();
   const english = textContent(translationResult(ui.root));
-  assert.match(english, /Interface catalog registered/, 'the announcement follows the active locale');
+  assert.match(english, /Interface texts registered/, 'the announcement follows the active locale');
   assert.ok(!/Catálogo de la interfaz/.test(english), 'the stored Spanish sentence is not kept');
 
   assert.deepEqual(s.errors, []);
@@ -747,18 +747,18 @@ test('T7 an already registered catalog is announced in the active locale, and a 
   const ui = await mountSection(s);
 
   assert.equal(textContent(translationResult(ui.root)), '', 'a failed registration leaves no stale announcement');
-  assert.match(textContent(ui.root), /No se pudo registrar el catálogo de la interfaz/, 'the failure is reported through its own alert');
+  assert.match(textContent(ui.root), /No se pudieron registrar los textos de la interfaz/, 'the failure is reported through its own alert');
 
   s.c.ItsmI18n.setLocale('en');
   await s.settle();
   await s.settle();
-  assert.match(textContent(ui.root), /The interface catalog could not be registered/, 'the failure follows the active locale');
+  assert.match(textContent(ui.root), /The interface texts could not be registered/, 'the failure follows the active locale');
   assert.ok(!/Catálogo de la interfaz/.test(textContent(translationResult(ui.root))), 'the failure leaves no stale success copy');
 
   registration = () => respond({ source: 'ui', changed: false, digest: 'a'.repeat(64), revision: 12, locales: ['es', 'en'], keys: 5735 });
   await ui.instance.registerSource();
   await s.settle();
-  assert.match(textContent(translationResult(ui.root)), /The interface catalog was already registered/, 'the retry announces its outcome in the active locale');
+  assert.match(textContent(translationResult(ui.root)), /The interface texts were already registered/, 'the retry announces its outcome in the active locale');
   assert.ok(!/could not be registered/.test(textContent(translationResult(ui.root))), 'no stale failure survives the retry');
 
   assert.deepEqual(s.errors, []);

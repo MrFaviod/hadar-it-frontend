@@ -478,6 +478,24 @@
       inventoryTechnicalFields(categoryRef) {
         return this.inventoryAssociatedFields(categoryRef);
       },
+      inventoryFieldLabel(field) {
+        const key = field && typeof field === 'object' ? field.key : field;
+        const labels = {
+          vmHost: 'ui.catalog.fields.label_host',
+          containerHost: 'ui.catalog.fields.label_container_host',
+          vmCpu: 'ui.catalog.fields.label_vcpu',
+          firmware: 'ui.catalog.fields.label_firmware',
+          mac: 'ui.catalog.fields.label_mac',
+          ram: 'ui.catalog.fields.label_ram',
+          vmRam: 'ui.catalog.fields.label_vm_ram',
+          poe: 'ui.catalog.fields.label_poe',
+          // The UPS rating shared the word Capacidad with storage; naming the
+          // equipment keeps the two apart in the field list and the asset form.
+          upsCapacity: 'ui.asset.schema.library.ups_capacity.label'
+        };
+        if (labels[key]) return tr(labels[key]);
+        return (field && typeof field === 'object' ? field.label : '') || '';
+      },
       inventoryFormKeys(bucket, categoryRef) {
         const category = typeof categoryRef === 'object' && categoryRef ? categoryRef : this.inventoryCategoryById(categoryRef);
         if (!category) return [];
@@ -533,7 +551,45 @@
       },
       inventoryCategoryLabel(asset) {
         if (!asset) return '—';
-        return asset.categoryText || this.inventoryCategoryText(asset.category) || tr('ui.inventory.placeholder.no_category');
+        const category = this.inventoryCategoryById(asset.category) || this.inventoryCategoryById(asset.categoryText);
+        if (category && category.label) {
+          return typeof this.catalogCategoryName === 'function' ? this.catalogCategoryName(category.label) : category.label;
+        }
+        const proto = text(asset.category) && typeof this.categoryLabel === 'function' ? this.categoryLabel(text(asset.category)) : '';
+        if (proto && proto !== text(asset.category)) return proto;
+        if (text(asset.categoryText)) return text(asset.categoryText);
+        return tr('ui.inventory.placeholder.no_category');
+      },
+      assetResponsibleParts(asset) {
+        const label = this.assetResponsibleText(asset) || '';
+        const match = /^(.*?)\s*\(([^()]*)\)\s*$/.exec(label);
+        return match ? { name: match[1], role: match[2] } : { name: label, role: '' };
+      },
+      // Historial del activo: sólo los cambios que tienen etiqueta humana en el
+      // catálogo. Una clave desconocida se omite en vez de pintarse en crudo.
+      assetHistoryChanges(entry) {
+        const changes = entry && entry.changes;
+        if (!changes || typeof changes !== 'object') return [];
+        const list = [];
+        if (Object.prototype.hasOwnProperty.call(changes, 'status')) {
+          const pair = changes.status || {};
+          list.push({
+            key: 'status',
+            label: tr('ui.asset.common.status'),
+            old: pair.old === null || pair.old === undefined ? '—' : this.inventoryStatusLabel(pair.old),
+            new: pair.new === null || pair.new === undefined ? '—' : this.inventoryStatusLabel(pair.new)
+          });
+        }
+        if (Object.prototype.hasOwnProperty.call(changes, 'category')) {
+          const pair = changes.category || {};
+          list.push({
+            key: 'category',
+            label: tr('ui.asset.common.category'),
+            old: pair.old === null || pair.old === undefined ? '—' : this.inventoryCategoryLabel({ category: pair.old }),
+            new: pair.new === null || pair.new === undefined ? '—' : this.inventoryCategoryLabel({ category: pair.new })
+          });
+        }
+        return list;
       },
       inventoryCategoryImage(categoryRef) {
         const category = this.inventoryCategoryById(categoryRef);
@@ -548,14 +604,14 @@
           this.setHash('#/inventario');
         }
       },
-      assetSiteText(asset) {
+      assetSiteText(asset, compact) {
         if (!asset) return '—';
-        if (asset.serverAsset) return text(asset.site) || tr('ui.inventory.placeholder.no_site');
+        if (asset.serverAsset) return text(asset.site) || (compact ? '—' : tr('ui.inventory.placeholder.no_site'));
         return this.siteLabel(asset.site) || '—';
       },
-      assetLocationText(asset) {
+      assetLocationText(asset, compact) {
         if (!asset) return '—';
-        if (asset.serverAsset) return text(asset.location) || tr('ui.inventory.placeholder.no_location');
+        if (asset.serverAsset) return text(asset.location) || (compact ? '—' : tr('ui.inventory.placeholder.no_location'));
         return this.locationLabel(asset);
       },
       assetResponsibleText(asset) {
@@ -794,6 +850,7 @@
           const asset = this.inventoryMapAsset(payload);
           if (!asset) throw new Error(tr('ui.inventory.error.asset_missing'));
           this.inventoryDetail.asset = asset;
+          this.afterRender(() => this.watchDetailPanels(assetId));
           return true;
         } catch (error) {
           if (epoch !== this.inventoryDetail.epoch) return false;
@@ -934,10 +991,18 @@
           return this.loadInventory();
         }
         if (next && next.name === 'detail' && next.assetId) {
+          // Panels below the first screen mount and read their data once they
+          // come close to the viewport, so opening a record does not fire the
+          // whole page at once. History follows the same signal.
+          this.setDetailPanelsVisible(false);
+          if (this.inventoryHistory.id !== next.assetId) {
+            this.abortInventoryHistory();
+            this.inventoryHistory = createHistory();
+          }
           const tasks = [];
           if (!this.inventoryCatalog.loaded) tasks.push(this.loadInventoryCatalog());
           if (this.inventoryDetail.id !== next.assetId || this.inventoryDetail.error) tasks.push(this.loadInventoryDetail(next.assetId));
-          if (this.inventoryHistory.id !== next.assetId) tasks.push(this.loadInventoryHistory(next.assetId));
+          this.afterRender(() => this.watchDetailPanels(next.assetId));
           return Promise.all(tasks);
         }
         this.abortInventoryRequest();
@@ -946,6 +1011,51 @@
           this.abortInventoryHistory();
           this.inventoryHistory = createHistory();
         }
+      },
+      /* Panels under the first screen mount when they approach the viewport.
+       * One observer per record: the sentinel sits before the panel stack, so a
+       * person who never scrolls never pays for warranty, attachments, QR,
+       * maintenance, monitoring or history reads. */
+      setDetailPanelsVisible(value) {
+        if (typeof this.$set === 'function') this.$set(this, 'detailPanelsVisible', value);
+        else this.detailPanelsVisible = value;
+      },
+      afterRender(callback) {
+        if (typeof this.$nextTick === 'function') this.$nextTick(callback);
+        else callback();
+      },
+      watchDetailPanels(assetId) {
+        if (this._detailPanelsFor === assetId && this.detailPanelsVisible) return;
+        this._detailPanelsFor = assetId;
+        if (this._detailObserver) {
+          this._detailObserver.disconnect();
+          this._detailObserver = null;
+        }
+        const asset = this.inventoryDetail.asset;
+        const sentinel = typeof document !== 'undefined' && typeof document.getElementById === 'function'
+          ? document.getElementById('asset-panels-sentinel')
+          : null;
+        if (!asset || !asset.serverAsset || !sentinel || typeof IntersectionObserver !== 'function') {
+          // No layout to observe: reveal now, and leave history to whoever
+          // renders the section. Without a sentinel there is nothing to defer.
+          this.setDetailPanelsVisible(true);
+          return;
+        }
+        this.setDetailPanelsVisible(false);
+        const observer = new IntersectionObserver((entries) => {
+          if (!entries.some((entry) => entry.isIntersecting)) return;
+          observer.disconnect();
+          if (this._detailObserver === observer) this._detailObserver = null;
+          if (this._detailPanelsFor === assetId) this.revealDetailPanels(assetId);
+        }, { rootMargin: '480px 0px' });
+        this._detailObserver = observer;
+        observer.observe(sentinel);
+      },
+      revealDetailPanels(assetId) {
+        this.setDetailPanelsVisible(true);
+        if (!assetId) return false;
+        if (this.inventoryHistory.id === assetId && (this.inventoryHistory.loaded || this.inventoryHistory.loading)) return false;
+        return this.loadInventoryHistory(assetId);
       },
       assetExists(id) {
         if (this.hasAsset(id)) return true;

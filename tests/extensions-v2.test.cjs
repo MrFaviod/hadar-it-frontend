@@ -444,7 +444,7 @@ test('asset actions honour their permission and confirm through the native dialo
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, '/extensions/license/invoke/revoke_license');
   assert.deepEqual(requests[0].body, { assetId: ASSET_ID });
-  assert.match(content(view.root), /El servidor completó la acción/);
+  assert.match(content(view.root), /Acción completada/);
   view.unmount();
 });
 

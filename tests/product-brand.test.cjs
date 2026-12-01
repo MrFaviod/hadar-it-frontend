@@ -24,7 +24,7 @@ test('brand copy is consistent in both locales, document metadata and startup er
   for (const language of ['es', 'en']) {
     const catalog = JSON.parse(fs.readFileSync(`assets/i18n/${language}.json`, 'utf8'));
     assert.equal(catalog['ui.shell.brand'], 'Hadar IT');
-    assert.equal(catalog['ui.shell.tagline'], 'Bring your own department.');
+    assert.equal(catalog['ui.shell.tagline'], language === 'es' ? 'Tu departamento, a tu manera.' : 'Your department, your way.');
     assert.match(catalog['ui.appearance.restore.confirm'], /Hadar IT/);
   }
   assert.match(fs.readFileSync('index.html', 'utf8'), /<title>Hadar IT/);

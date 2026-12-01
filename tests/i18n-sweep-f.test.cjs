@@ -168,15 +168,15 @@ test('T3a agents: the engine picker renders engine, profile and model copy from 
   const ui = await mountAt(s, 'AgentEnginePicker', { app: s.app, heading: '', showBudget: false });
   await withLocales(s, {
     es: (copy) => {
-      assert.match(copy, /Motor y modelo/, 'the Spanish heading is unchanged');
-      assert.match(copy, /Se aplica a conversaciones nuevas\./, 'the Spanish profile hint is unchanged');
+      assert.match(copy, /Asistente y modelo/, 'the Spanish heading is unchanged');
+      assert.match(copy, /Perfil/, 'the Spanish profile label is unchanged');
       assert.match(copy, /Respuesta progresiva/, 'the Spanish capability label is unchanged');
     },
     en: (copy) => {
-      assert.match(copy, /Engine and model/, 'the English heading is shown');
-      assert.match(copy, /Applies to new conversations\./, 'the English profile hint is shown');
+      assert.match(copy, /Assistant and model/, 'the English heading is shown');
+      assert.match(copy, /Profile/, 'the English profile label is shown');
       assert.match(copy, /Progressive response/, 'the English capability label is shown');
-      assert.doesNotMatch(copy, /Motor y modelo|El perfil elegido|conversaciones nuevas|Respuesta progresiva/, 'no Spanish copy leaks into English');
+      assert.doesNotMatch(copy, /Asistente y modelo|El perfil elegido|conversaciones nuevas|Respuesta progresiva/, 'no Spanish copy leaks into English');
     }
   });
   ui.unmount();
@@ -195,13 +195,13 @@ test('T3a agents: the instance editor renders field labels and hints from the ca
       assert.match(copy, /Nombre/, 'the Spanish name label is unchanged');
       assert.match(copy, /URL base/, 'the Spanish base URL label is unchanged');
       assert.match(copy, /Guardar instancia/, 'the Spanish save label is unchanged');
-      assert.match(copy, /Referencia de entorno; no introduzcas la clave\./, 'the Spanish secret hint is unchanged');
+      assert.match(copy, /El nombre de la variable, no la clave\./, 'the Spanish secret hint is unchanged');
     },
     en: (copy) => {
       assert.match(copy, /Name/, 'the English name label is shown');
       assert.match(copy, /Base URL/, 'the English base URL label is shown');
       assert.match(copy, /Save instance/, 'the English save label is shown');
-      assert.match(copy, /Environment reference; do not enter the key\./, 'the English secret hint is shown');
+      assert.match(copy, /The variable's name, not the key\./, 'the English secret hint is shown');
       assert.doesNotMatch(copy, /Guardar instancia|URL base|Solo se guarda la referencia/, 'no Spanish copy leaks into English');
     }
   });
@@ -242,17 +242,17 @@ test('T3a agents: the provider panel renders its headings and actions from the c
   const ui = await mountAt(s, 'AgentProvidersPanel', { app: s.app });
   await withLocales(s, {
     es: (copy) => {
-      assert.match(copy, /Proveedores compatibles con OpenAI/, 'the Spanish title is unchanged');
-      assert.match(copy, /Añadir proveedor global/, 'the Spanish global action is unchanged');
+      assert.match(copy, /Proveedores de IA/, 'the Spanish title is unchanged');
+      assert.match(copy, /Añadir proveedor de la empresa/, 'the Spanish global action is unchanged');
       assert.match(copy, /Modelos:/, 'the Spanish models label is unchanged');
       assert.match(copy, /Credencial configurada/, 'the Spanish credential state is unchanged');
     },
     en: (copy) => {
-      assert.match(copy, /OpenAI-compatible providers/, 'the English title is shown');
-      assert.match(copy, /Add global provider/, 'the English global action is shown');
+      assert.match(copy, /AI providers/, 'the English title is shown');
+      assert.match(copy, /Add a company provider/, 'the English global action is shown');
       assert.match(copy, /Models:/, 'the English models label is shown');
       assert.match(copy, /Credential configured/, 'the English credential state is shown');
-      assert.doesNotMatch(copy, /Proveedores compatibles con OpenAI|Añadir proveedor global|Credencial configurada/, 'no Spanish copy leaks into English');
+      assert.doesNotMatch(copy, /Proveedores de IA|Añadir proveedor de la empresa|Credencial configurada/, 'no Spanish copy leaks into English');
     }
   });
   ui.unmount();
@@ -272,19 +272,19 @@ test('T3a agents: the settings section and the daily quota administration render
   await withLocales(s, {
     es: (copy) => {
       assert.match(copy, /Inteligencia artificial/, 'the Spanish eyebrow is unchanged');
-      assert.match(copy, /Motores y modelos/, 'the Spanish section title is unchanged');
+      assert.match(copy, /Asistentes y modelos/, 'the Spanish section title is unchanged');
       assert.match(copy, /Cuota diaria de IA/, 'the Spanish quota heading is unchanged');
       assert.match(copy, /Excepciones por usuario/, 'the Spanish overrides heading is unchanged');
       assert.match(copy, /Consumo medido y estimado/, 'the Spanish report heading is unchanged');
-      assert.match(copy, /Valor predeterminado del servidor/, 'the Spanish default label is unchanged');
+      assert.match(copy, /Zona horaria del día/, 'the Spanish timezone label is unchanged');
     },
     en: (copy) => {
       assert.match(copy, /Artificial intelligence/, 'the English eyebrow is shown');
-      assert.match(copy, /Engines and models/, 'the English section title is shown');
+      assert.match(copy, /Assistants and models/, 'the English section title is shown');
       assert.match(copy, /Daily AI quota/, 'the English quota heading is shown');
       assert.match(copy, /Per-user exceptions/, 'the English overrides heading is shown');
       assert.match(copy, /Measured and estimated usage/, 'the English report heading is shown');
-      assert.match(copy, /Server default/, 'the English default label is shown');
+      assert.match(copy, /Timezone of the day/, 'the English timezone label is shown');
       assert.doesNotMatch(copy, /Motores y modelos|Cuota diaria de IA|Excepciones por usuario/, 'no Spanish copy leaks into English');
     }
   });
@@ -298,13 +298,13 @@ test('T3a agents: shared formatting helpers follow the active locale', async () 
   const Views = s.c.AssetAgentViews;
   s.c.ItsmI18n.setLocale('es');
   await s.tick();
-  assert.equal(Views.installationStatusLabel({ status: 'configured', verified: false }), 'Configurado, sin verificación', 'the Spanish installation status is unchanged');
-  assert.equal(Views.engineLabel(''), 'Motor', 'the Spanish engine fallback is unchanged');
+  assert.equal(Views.installationStatusLabel({ status: 'configured', verified: false }), 'Configurado, sin verificar', 'the Spanish installation status is unchanged');
+  assert.equal(Views.engineLabel(''), 'Asistente', 'the Spanish engine fallback is unchanged');
   assert.equal(s.c.ItsmI18n.number(12345), '12.345', 'Spanish numbers keep the Spanish grouping');
   s.c.ItsmI18n.setLocale('en');
   await s.tick();
   assert.equal(Views.installationStatusLabel({ status: 'configured', verified: false }), 'Configured, not verified', 'the English installation status is shown');
-  assert.equal(Views.engineLabel(''), 'Engine', 'the English engine fallback is shown');
+  assert.equal(Views.engineLabel(''), 'Assistant', 'the English engine fallback is shown');
   assert.equal(s.c.ItsmI18n.number(12345), '12,345', 'English numbers use English grouping');
   assert.equal(Views.installationStatusLabel({ status: 'exported' }), 'Request exported, not installed', 'the English exported status is shown');
   s.c.ItsmI18n.setLocale('es');

@@ -30,7 +30,7 @@ test('T3d system operations renders its sections from the catalog', async () => 
   await s.settle();
   await withLocales(s, operations.root, {
     es: (copy) => {
-      assert.match(copy, /Estado del despliegue/, 'the Spanish lead is unchanged');
+      assert.match(copy, /Estado de la instalación/, 'the Spanish lead is unchanged');
       assert.match(copy, /Sistema/, 'the Spanish heading is unchanged');
     },
     en: (copy) => {

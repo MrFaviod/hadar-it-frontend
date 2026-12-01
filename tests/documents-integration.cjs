@@ -17,6 +17,8 @@ function setup(entry='index.html'){
   vm.runInContext(fs.readFileSync(src,'utf8'),c,{filename:src});
  }
  c.ItsmI18n.primeBundle('es');
+ // These suites deliberately render the Spanish source first.
+ c.ItsmI18n.applySession({ installation: { defaultLocale: 'es' } });
  const Vue=c.Vue;c.Vue={...Vue,createApp(o){c.options=o;return {mount(){}};}};vm.runInContext(fs.readFileSync('assets/js/app.js','utf8'),c);c.Vue=Vue;
  const app=Vue.reactive(c.options.data());app.currentUser={id:'admin'};app.can=()=>true;app.showToast=m=>{app.lastToast=m;};
  for(const [key,fn] of Object.entries(c.options.methods))app[key]=fn.bind(app);

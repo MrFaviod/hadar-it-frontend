@@ -55,7 +55,7 @@ const DETAIL = {
     { metric: 'latency', unit: 'seconds', points: [{ at: '2026-10-16T00:00:00Z', value: 0.02 }, { at: '2026-10-16T00:05:00Z', value: 0.03 }], pointCount: 2 },
     { metric: 'cpu', unit: 'percent', points: [], pointCount: 0 }
   ],
-  checks: [{ checkType: 'http', module: 'http_2xx', state: 'up', lastCheckAt: '2026-10-23T10:00:00Z', latencyMs: 12 }],
+  checks: [{ checkType: 'http', module: 'http_2xx', state: 'up', lastCheckAt: new Date(Date.now() - 90 * 1000).toISOString(), latencyMs: 12 }],
   alerts: { active: 1, lastRecoveryAt: null, recent: [ALERT] }
 };
 
@@ -533,7 +533,7 @@ test('weekday toggles use the server 0-6 ids so Monday and Sunday persist', asyn
   const { instance } = mount('AlertSettings', { app });
   await new Promise((resolve) => setTimeout(resolve, 0));
   await c.Vue.nextTick();
-  assert.deepEqual(Array.from(instance.days).map((day) => day.label), ['L', 'M', 'X', 'J', 'V', 'S', 'D']);
+  assert.deepEqual(Array.from(instance.days).map((day) => day.label), ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom']);
   assert.deepEqual(Array.from(instance.days).map((day) => day.id), [0, 1, 2, 3, 4, 5, 6]);
   instance.resetWindow();
   assert.deepEqual(Array.from(instance.window.daysOfWeek), [0, 1, 2, 3, 4], 'a new window defaults to Monday through Friday');
@@ -685,4 +685,104 @@ test('the incident chooser shows a loading state while the canonical list is pen
   assert.equal(instance.incidentsLoading, false);
   assert.equal(instance.incidentsLoaded, true);
   assert.equal(instance.incidents.length, 1);
+});
+
+test('the unread card, the chart caption and the device table count one classification', async () => {
+  const { app, c, mount } = setup();
+  const rows = [
+    device('up', 1),
+    device('no_data', 2, { reason: null }),
+    device('no_data', 3, { reason: 'target_missing' }),
+    device('unmonitored', 4, { reason: null }),
+    device('unavailable', 5, { reason: 'prometheus_unavailable' })
+  ];
+  server(app, c, (path, method) => (
+    method === 'GET' && path.startsWith('/monitoring/devices') ? listResponse(rows) : undefined
+  ));
+  app.route = { name: 'monitoring', section: 'estado' };
+  await app.loadMonitoringDevices();
+  const { instance } = mount('MonitoringCenter', { app });
+  await c.Vue.nextTick();
+
+  // `Sin destino` is its own state, not a bucket of `Sin datos`, and it keeps
+  // its place in the unread list.
+  const target = instance.deviceRows.find((row) => row.reason === 'target_missing');
+  assert.equal(target.displayStatus, 'no_target');
+  assert.equal(c.AssetMonitoringApiMapping.statusMeta(target.displayStatus).label, c.ItsmI18n.t('ui.monitoring.status.target_missing'));
+  assert.equal(instance.deviceRows.find((row) => row.assetId === rows[1].assetId).displayStatus, 'no_data');
+  assert.ok(instance.unmonitoredRows.some((row) => row.assetId === rows[2].assetId));
+  assert.deepEqual(instance.chartMissingRows.map((row) => row.assetId), [rows[1].assetId]);
+
+  // The card, its hint and the table are the same population: 3 unread rows,
+  // split 1 + 1 + 1 by the state the table prints.
+  const unread = instance.statusCards.find((card) => card.id === 'unread');
+  assert.equal(unread.value, instance.deviceRows.filter((row) => (
+    ['no_target', 'no_data', 'unmonitored', 'unavailable'].includes(row.displayStatus)
+  )).length);
+  assert.equal(unread.value, 4);
+  assert.equal(instance.cardCounts.noData, 1);
+  assert.equal(instance.cardCounts.noTarget, 1);
+  assert.equal(instance.cardCounts.unmonitored, 1);
+  assert.equal(instance.cardCounts.unavailable, 1);
+  assert.match(unread.hint, /1 supervisados sin datos/);
+  assert.match(unread.hint, /1 sin destino/);
+  assert.match(unread.hint, /1 sin comprobación/);
+});
+
+test('an asset with an open alert never paints a full availability bar', async () => {
+  const { app, c, mount } = setup();
+  const rows = [
+    device('degraded', 1, { activeAlerts: 1, uptime: { percent: 100, samples: 60 } }),
+    device('up', 2, { activeAlerts: 0, uptime: { percent: 100, samples: 60 } })
+  ];
+  server(app, c, (path, method) => (
+    method === 'GET' && path.startsWith('/monitoring/devices') ? listResponse(rows) : undefined
+  ));
+  app.route = { name: 'monitoring', section: 'estado' };
+  await app.loadMonitoringDevices();
+  const { instance, root } = mount('MonitoringCenter', { app });
+  // The harness reports a narrow viewport; the chart is the wide layout only.
+  instance.narrow = false;
+  await c.Vue.nextTick();
+
+  const nodes = [];
+  (function walk(node) {
+    if (!node) return;
+    nodes.push(node);
+    (node.children || []).forEach(walk);
+  })(root);
+  const classesOf = (node) => String((node.props || {}).class || '');
+  const descendants = (node) => {
+    const out = [];
+    (function walk(child) {
+      if (!child) return;
+      out.push(child);
+      (child.children || []).forEach(walk);
+    })(node);
+    return out;
+  };
+  const chart = nodes.find((node) => {
+    const cls = classesOf(node);
+    return cls.includes('mon-chart') && cls.includes('mon-device-bars') && !cls.includes('--latency');
+  });
+  assert.ok(chart, 'the availability chart is drawn');
+  const rowsRendered = descendants(chart).filter((node) => classesOf(node).includes('mon-device-bars__row'));
+  assert.equal(rowsRendered.length, 2, 'both readings are charted');
+  const alerting = rowsRendered.find((node) => classesOf(node).includes('is-alerting'));
+  assert.ok(alerting, 'the asset with an open alert keeps its alerting row');
+
+  const textOf = (node) => descendants(node)
+    .map((child) => child.text)
+    .filter((text) => text !== undefined && text !== null && text !== '')
+    .join(' ');
+  // The 100 % reading is real, but it is the secondary datum: the value slot
+  // carries the alert flag and the track has no fill to read as `todo bien`.
+  assert.match(textOf(alerting), /100 %/, 'the real reading is still stated');
+  assert.match(textOf(alerting), new RegExp(c.ItsmI18n.t('ui.monitoring.center.chart_alert_flag')), 'the value slot says the asset has an alert');
+  const track = descendants(alerting).find((node) => classesOf(node).includes('mon-device-bars__track'));
+  assert.ok(track, 'the alerting row keeps its track');
+  assert.ok(!descendants(track).some((node) => node.tag === 'i'), 'no fill is painted for an alerting asset');
+  const healthy = rowsRendered.find((node) => !classesOf(node).includes('is-alerting'));
+  const healthyTrack = descendants(healthy).find((node) => classesOf(node).includes('mon-device-bars__track'));
+  assert.ok(descendants(healthyTrack).some((node) => node.tag === 'i'), 'a healthy reading keeps its full bar');
 });

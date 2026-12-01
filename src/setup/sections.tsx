@@ -1,15 +1,14 @@
-// Configuration and verification panels for the first-start wizard.
+// Configuration, verification and finish panels of the first-start wizard.
 //
-// Each panel shows what the service says the section holds right now, what it
-// recorded for it, and — for the sections the service exposes an editor for —
-// the values a change would apply. A preview never writes; applying is a
-// second, explicit click. The production backup is the one item that can be
-// accepted as a risk, and it is shown as exactly that: an amber "risk accepted"
-// record, never a green pass.
+// The wizard asks only what the system cannot know. The verified AI model, the
+// current appearance, this page's own address and the owner's name arrive
+// already filled in, so the common path is one click per card. Notifications
+// and monitoring are optional and folded away. A postponement and an accepted
+// risk are never shown as a pass: the production backup is the one item that
+// can be accepted as a risk, and it is shown as exactly that.
 
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type {
-  AiDiagnosticCode,
   Checklist,
   ChecklistItem,
   CompletionCode,
@@ -18,13 +17,12 @@ import type {
   SectionDetail,
   SectionId,
   SectionInput,
-  SectionPreview,
   SetupReport,
 } from './client';
-import { SECTION_ROUTES, chipFor, choicesFor, currentRows, providerRecord, suggestionsFor, type SectionChip } from './section-status';
-import { AgentProviderRecord, OperationalForms } from './gap-panels';
+import { SECTION_ROUTES, chipFor, choicesFor, listedItems, type SectionChip } from './section-status';
+import { OperationalForms } from './gap-panels';
 import { organizationNameError } from './gap-forms';
-import type { Translator } from './strings';
+import { modelLabel, type Translator } from './strings';
 import '../../assets/css/setup.css';
 
 const CHIP_LABEL: Record<SectionChip, string> = {
@@ -75,44 +73,10 @@ const CONFIG_ERROR: Record<ConfigurationDiagnosticCode, string> = {
   'invalid-response': 'ui.setup.config.error.invalid_response',
 };
 
-type FieldKind = 'text' | 'select' | 'toggle';
-
-interface FieldSpec {
-  name: string;
-  kind: FieldKind;
-}
-
-// The values each editable section accepts through the generic editor.
-// Operational is not here: its declaration and origin/session editors own
-// their own forms and preview/apply actions.
-const SECTION_FIELDS: Partial<Record<SectionId, FieldSpec[]>> = {
-  appearance: [{ name: 'preset', kind: 'select' }, { name: 'organizationName', kind: 'text' }],
-  agent: [{ name: 'provider', kind: 'text' }, { name: 'model', kind: 'text' }],
-  notifications: [{ name: 'kind', kind: 'text' }, { name: 'name', kind: 'text' }, { name: 'enabled', kind: 'toggle' }],
-  monitoring: [{ name: 'category', kind: 'text' }, { name: 'checkType', kind: 'text' }, { name: 'enabled', kind: 'toggle' }],
-};
-
-function seedDraft(section: SectionDetail, fields: FieldSpec[]): Record<string, string> {
-  const draft: Record<string, string> = {};
-  for (const field of fields) {
-    const raw = section.current?.[field.name];
-    draft[field.name] = typeof raw === 'boolean' ? String(raw) : typeof raw === 'string' ? raw : '';
-  }
-  return draft;
-}
-
-function valuesOf(fields: FieldSpec[], draft: Record<string, string>): SectionInput {
-  const values: SectionInput = {};
-  for (const field of fields) {
-    if (field.kind === 'toggle') {
-      values[field.name] = draft[field.name] !== 'false';
-      continue;
-    }
-    const value = (draft[field.name] ?? '').trim();
-    if (value) values[field.name] = value;
-  }
-  return values;
-}
+/** The AI step talks to an OpenAI-compatible endpoint, so that is the provider. */
+const AGENT_PROVIDER = 'openai';
+const CHECK_TYPES = ['icmp', 'http', 'tcp', 'dns'] as const;
+const PRESET_NAMES = new Set(['generic', 'blue', 'forest']);
 
 export function configurationMessage(code: ConfigurationDiagnosticCode, t: Translator): string {
   return t(CONFIG_ERROR[code]);
@@ -127,12 +91,23 @@ function checkLabel(status: string, t: Translator): string {
   return key ? t(key) : status;
 }
 
-export interface AssistantView {
-  answer: string | null;
-  tools: string[];
-  latency: number | null;
-  asking: boolean;
-  error: AiDiagnosticCode | 'form-incomplete' | null;
+/** An optional item nobody configured is "optional", not a pending chore. */
+function itemChip(item: ChecklistItem, t: Translator): string {
+  if (item.status === 'pending' && !item.required) return t('ui.setup.verify.status.optional');
+  return checkLabel(item.status, t);
+}
+
+function sectionChipLabel(section: SectionDetail, chip: SectionChip, t: Translator): string {
+  if (chip === 'pending' && !section.required) return t('ui.setup.config.chip.optional');
+  return t(CHIP_LABEL[chip]);
+}
+
+function presetName(id: string, t: Translator): string {
+  return PRESET_NAMES.has(id) ? t(`ui.setup.config.preset.${id}`) : id;
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : '';
 }
 
 export interface ConfigurationPanelProps {
@@ -143,33 +118,30 @@ export interface ConfigurationPanelProps {
   loading: boolean;
   error: ConfigurationDiagnosticCode | null;
   busy: SectionId | null;
-  previews: Partial<Record<SectionId, SectionPreview>>;
   receipts: Partial<Record<SectionId, SectionDecision>>;
   blocked: ChecklistItem[] | null;
   riskItem: ChecklistItem | null;
   aiDeferred: boolean;
-  appUsable: boolean;
+  /** The model the AI step verified; it is what the agent section applies. */
+  verifiedModel: string | null;
+  /** The owner who just created the account, used to prefill responsibility. */
+  ownerName: string | null;
   verifying: boolean;
   verifyError: ConfigurationDiagnosticCode | null;
-  assistant: AssistantView;
-  onPreview: (section: SectionId, values: SectionInput) => void;
   onApply: (section: SectionId, values: SectionInput) => void;
   /** The operational declaration: action ``declare``, never an apply. */
   onDeclare: (section: SectionId, values: SectionInput) => void;
-  onDiscard: (section: SectionId) => void;
   onPostpone: (section: SectionId) => void;
   onAcceptRisk: (section: SectionId, item: string, reason: string) => void;
   onVerify: () => void;
   onReload: () => void;
-  onAsk: (question: string) => void;
 }
 
 export function ConfigurationPanel(props: ConfigurationPanelProps) {
-  const { t, sections, blocked, error, verifyError, appUsable } = props;
+  const { t, sections, blocked, error, verifyError } = props;
   const errorRef = useRef<HTMLDivElement>(null);
   const blockedRef = useRef<HTMLDivElement>(null);
   const verifyErrorRef = useRef<HTMLDivElement>(null);
-  const [question, setQuestion] = useState('');
 
   useEffect(() => {
     if (error) errorRef.current?.focus();
@@ -183,21 +155,46 @@ export function ConfigurationPanel(props: ConfigurationPanelProps) {
     if (verifyError) verifyErrorRef.current?.focus();
   }, [verifyError]);
 
-  function ask(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (props.assistant.asking) return;
-    const value = question.trim();
-    if (!value) return;
-    props.onAsk(value);
-    setQuestion('');
-  }
+  const byId = (id: SectionId) => sections.find((entry) => entry.section === id) ?? null;
+  const agent = byId('agent');
+  const appearance = byId('appearance');
+  const operational = byId('operational');
+  const optional = (['notifications', 'monitoring'] as const)
+    .map((id) => byId(id))
+    .filter((entry): entry is SectionDetail => entry !== null);
 
-  const suggestions = suggestionsFor(props.assistant.answer, sections);
+  const chipOf = (section: SectionDetail) => chipFor(section, { aiDeferred: props.aiDeferred });
+
+  // The AI step already verification-tested this model; entering Configuration
+  // records that decision once instead of asking for the same click again.
+  const verifiedModel = props.verifiedModel ?? (agent ? textOf(agent.current?.model) || null : null);
+  const autoApplied = useRef<string | null>(null);
+  useEffect(() => {
+    if (!agent || props.loading || props.aiDeferred || !verifiedModel) return;
+    if (chipFor(agent, { aiDeferred: false }) !== 'pending') return;
+    if (autoApplied.current === verifiedModel) return;
+    autoApplied.current = verifiedModel;
+    props.onApply('agent', { provider: AGENT_PROVIDER, model: verifiedModel });
+  }, [agent, props.loading, props.aiDeferred, verifiedModel]);
+
+  // The appearance the installation already serves is a fact too: entering
+  // Configuration records that decision once, so the card never says
+  // "pending" over values that are already the service's own.
+  const autoAppliedAppearance = useRef(false);
+  const appearancePreset = appearance ? textOf(appearance.current?.preset) || choicesFor(appearance)[0] || '' : '';
+  const appearanceName = appearance ? textOf(appearance.current?.organizationName) : '';
+  useEffect(() => {
+    if (!appearance || props.loading || !appearancePreset || autoAppliedAppearance.current) return;
+    if (chipFor(appearance, { aiDeferred: false }) !== 'pending') return;
+    autoAppliedAppearance.current = true;
+    const values: SectionInput = { preset: appearancePreset };
+    if (appearanceName.trim()) values.organizationName = appearanceName.trim();
+    props.onApply('appearance', values);
+  }, [appearance, props.loading, appearancePreset, appearanceName]);
 
   return (
     <section className="setup__ai" aria-labelledby="setup-config-title" data-setup-panel="configure">
-      <h2 id="setup-config-title" tabIndex={-1} ref={props.headingRef}>{t('ui.setup.config.title')}</h2>
-      <p className="setup__lead">{t('ui.setup.config.lead')}</p>
+      <h2 className="sr-only" id="setup-config-title" tabIndex={-1} ref={props.headingRef}>{t('ui.setup.config.title')}</h2>
 
       <div className="setup__messages" aria-live="polite" aria-atomic="true">
         {props.loading ? <p className="field__hint" role="status" data-setup-config="loading">{t('ui.setup.config.loading')}</p> : null}
@@ -228,30 +225,58 @@ export function ConfigurationPanel(props: ConfigurationPanelProps) {
                   ))}
                 </ul>
               ) : <p>{t('ui.setup.config.blocked_unknown')}</p>}
-              <p className="field__hint">{t('ui.setup.config.blocked_help')}</p>
             </div>
           </div>
         ) : null}
       </div>
 
-      {sections.map((section) => (
-        <SectionCard
+      {agent ? (
+        <AgentCard
+          t={t}
+          section={agent}
+          chip={chipOf(agent)}
+          deferred={props.aiDeferred}
+          model={props.verifiedModel}
+          busy={props.busy === 'agent'}
+          onApply={props.onApply}
+        />
+      ) : null}
+
+      {appearance ? (
+        <AppearanceCard
+          t={t}
+          section={appearance}
+          chip={chipOf(appearance)}
+          busy={props.busy === 'appearance'}
+          onApply={props.onApply}
+        />
+      ) : null}
+
+      {operational ? (
+        <OperationalCard
+          t={t}
+          section={operational}
+          chip={chipOf(operational)}
+          mode={props.mode}
+          ownerName={props.ownerName}
+          receipt={props.receipts.operational ?? null}
+          riskItem={props.riskItem}
+          busy={props.busy === 'operational'}
+          onApply={props.onApply}
+          onDeclare={props.onDeclare}
+          onAcceptRisk={props.onAcceptRisk}
+        />
+      ) : null}
+
+      {optional.map((section) => (
+        <OptionalCard
           key={section.section}
           t={t}
           section={section}
-          mode={props.mode}
-          chip={chipFor(section, { aiDeferred: props.aiDeferred })}
-          preview={props.previews[section.section] ?? null}
-          receipt={props.receipts[section.section] ?? null}
-          riskItem={props.riskItem}
+          chip={chipOf(section)}
           busy={props.busy === section.section}
-          appUsable={appUsable}
-          onPreview={props.onPreview}
           onApply={props.onApply}
-          onDeclare={props.onDeclare}
-          onDiscard={props.onDiscard}
           onPostpone={props.onPostpone}
-          onAcceptRisk={props.onAcceptRisk}
         />
       ))}
 
@@ -266,310 +291,295 @@ export function ConfigurationPanel(props: ConfigurationPanelProps) {
           {props.verifying ? t('ui.setup.config.verifying') : t('ui.setup.config.verify')}
         </button>
       </div>
-      <p className="field__hint">{t('ui.setup.config.verify_hint')}</p>
-
-      <details className="setup-config__assistant" data-setup-config-assistant>
-        <summary>{t('ui.setup.config.assistant_title')}</summary>
-        <p className="field__hint">{t('ui.setup.config.assistant_lead')}</p>
-        <form className="setup-config__row" onSubmit={ask}>
-          <div className="field">
-            <label htmlFor="setup-config-question">{t('ui.setup.config.assistant_label')}</label>
-            <div className="input-shell">
-              <input
-                id="setup-config-question"
-                name="setup-question"
-                type="text"
-                value={question}
-                maxLength={500}
-                onChange={(event) => setQuestion(event.target.value)}
-              />
-            </div>
-          </div>
-          <button className="btn btn--secondary" type="submit" id="setup-config-ask" disabled={props.assistant.asking}>
-            {props.assistant.asking ? t('ui.setup.config.assistant_asking') : t('ui.setup.config.assistant_submit')}
-          </button>
-        </form>
-        <div className="setup__messages" aria-live="polite" aria-atomic="true">
-          {props.assistant.error ? (
-            <p className="form-alert" role="alert" data-setup-config="assistant-error">
-              {t(props.assistant.error === 'form-incomplete'
-                ? 'ui.setup.ai.form_incomplete'
-                : `ui.setup.ai.error.${props.assistant.error.replace(/-/g, '_')}`)}
-            </p>
-          ) : null}
-        </div>
-        {props.assistant.answer ? (
-          <div className="setup__assistant-answer" data-setup-config="assistant-answer">
-            <h4>{t('ui.setup.config.assistant_answer_title')}</h4>
-            <p className="setup__assistant-text">{props.assistant.answer}</p>
-            {suggestions.length > 0 ? (
-              <div className="setup__ai-actions">
-                {suggestions.map((suggestion) => (
-                  <button
-                    key={suggestion.section}
-                    className="btn btn--secondary"
-                    type="button"
-                    data-setup-config-suggestion={`${suggestion.section}:${suggestion.value}`}
-                    onClick={() => props.onPreview(suggestion.section, { preset: suggestion.value })}
-                  >
-                    {t('ui.setup.config.suggestion', {
-                      value: suggestion.value,
-                      section: t(`ui.setup.config.section.${suggestion.section}`),
-                    })}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <p className="field__hint">{t('ui.setup.config.suggestion_hint')}</p>
-          </div>
-        ) : null}
-      </details>
     </section>
   );
 }
 
-interface SectionCardProps {
+function Chip({ t, section, chip }: { t: Translator; section: SectionDetail; chip: SectionChip }) {
+  return (
+    <span
+      className="setup-step__badge"
+      role="status"
+      data-setup-chip={chip}
+      data-setup-config-chip={chip}
+    >
+      {sectionChipLabel(section, chip, t)}
+    </span>
+  );
+}
+
+interface CardProps {
   t: Translator;
   section: SectionDetail;
-  mode: string | null;
   chip: SectionChip;
-  preview: SectionPreview | null;
-  receipt: SectionDecision | null;
-  riskItem: ChecklistItem | null;
   busy: boolean;
-  appUsable: boolean;
-  onPreview: (section: SectionId, values: SectionInput) => void;
+}
+
+function Card({ t, section, chip, busy, children, hideChip = false }: CardProps & { children?: ReactNode; hideChip?: boolean }) {
+  return (
+    <article className="setup-config" data-setup-section={section.section} data-setup-section-status={chip} aria-busy={busy}>
+      <div className="setup-config__head">
+        <h3>{t(`ui.setup.config.section.${section.section}`)}</h3>
+        {hideChip ? null : <Chip t={t} section={section} chip={chip} />}
+      </div>
+      {children}
+    </article>
+  );
+}
+
+function AgentCard(props: CardProps & {
+  deferred: boolean;
+  model: string | null;
   onApply: (section: SectionId, values: SectionInput) => void;
-  onDeclare: (section: SectionId, values: SectionInput) => void;
-  onDiscard: (section: SectionId) => void;
-  onPostpone: (section: SectionId) => void;
-  onAcceptRisk: (section: SectionId, item: string, reason: string) => void;
-}
+}) {
+  const { t, section, chip, busy } = props;
+  const stored = textOf(section.current?.model);
+  const known = props.model ?? (stored || null);
+  const saved = chip === 'passed';
 
-function receiptRows(receipt: SectionDecision | null) {
-  if (!receipt?.receipt) return [];
-  return Object.entries(receipt.receipt).flatMap(([field, value]) => {
-    if (typeof value === 'string') return [{ field, value }];
-    if (typeof value === 'number' || typeof value === 'boolean') return [{ field, value: String(value) }];
-    return [];
-  });
-}
-
-function SectionCard(props: SectionCardProps) {
-  const { t, section, chip, preview, receipt, busy } = props;
-  const fields = SECTION_FIELDS[section.section] ?? [];
-  const [draft, setDraft] = useState<Record<string, string>>(() => seedDraft(section, fields));
-  const [riskReason, setRiskReason] = useState('');
-  const [riskConfirmed, setRiskConfirmed] = useState(false);
-  const previewRef = useRef<HTMLDivElement>(null);
-  const receiptRef = useRef<HTMLDivElement>(null);
-  const lastPreview = useRef<string | null>(null);
-  const lastReceipt = useRef<string | null>(null);
-
-  const label = t(`ui.setup.config.section.${section.section}`);
-  const route = SECTION_ROUTES[section.section];
-  const choices = choicesFor(section);
-  const current = currentRows(section);
-  const readback = receiptRows(receipt);
-  const values = valuesOf(fields, draft);
-  const dirty = fields.some((field) => {
-    const before = section.current?.[field.name];
-    const seeded = typeof before === 'boolean' ? String(before) : typeof before === 'string' ? before : '';
-    return (draft[field.name] ?? '') !== seeded;
-  });
-  // The organization name is the one value here the page can judge before the
-  // service sees it: bounded, printable, from the allowed set and optional.
-  const orgError = fields.some((field) => field.name === 'organizationName')
-    ? organizationNameError(draft.organizationName ?? '')
-    : null;
-  const canPreview = fields.length > 0 && Object.keys(values).length > 0 && dirty && !busy && orgError === null;
-  const inputId = (name: string, kind: FieldKind) => (fields.length === 1 || kind === 'select'
-    ? `setup-config-input-${section.section}`
-    : `setup-config-input-${section.section}-${name}`);
-  const formErrorId = `setup-config-form-error-${section.section}`;
-
-  // The service is the authority on the stored values: a refresh replaces the
-  // draft so the form never keeps a value the read-back no longer reports.
-  const currentSignature = JSON.stringify(section.current ?? null);
-  useEffect(() => {
-    setDraft(seedDraft(section, fields));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentSignature, section.section]);
-
-  // Focus follows the result, not the click: a preview and an apply receipt
-  // arrive from the service asynchronously, and each is the next thing to read.
-  useEffect(() => {
-    const signature = preview ? `${preview.section}:${JSON.stringify(preview.proposed)}` : null;
-    if (signature && signature !== lastPreview.current) previewRef.current?.focus();
-    lastPreview.current = signature;
-  }, [preview]);
-
-  useEffect(() => {
-    const signature = receipt ? `${receipt.section}:${JSON.stringify(receipt.receipt)}` : null;
-    if (signature && signature !== lastReceipt.current) receiptRef.current?.focus();
-    lastReceipt.current = signature;
-  }, [receipt]);
-
-  const showRisk = section.section === 'operational' && props.riskItem !== null && props.mode === 'prod';
+  if (props.deferred) {
+    // The chip already says the provider waits; the old sentence repeated it.
+    return <Card {...props} />;
+  }
 
   return (
-    <article className="setup-config" data-setup-section={section.section} data-setup-section-status={chip}>
-      <div className="setup-config__head">
-        <h3>{label}</h3>
-        <span className="setup-step__badge" role="status" data-setup-chip={chip} data-setup-config-chip={chip}>{t(CHIP_LABEL[chip])}</span>
-      </div>
-      <p className="setup-config__meta">
-        <span>{t('ui.setup.config.effective')}</span>
-        {section.currentUnavailable
-          ? <span className="field__hint" data-setup-config-unavailable={section.section}>{t('ui.setup.config.current_unavailable')}</span>
-          : null}
-      </p>
-      {current.length > 0 ? (
-        <dl className="setup__receipt" data-setup-config-current={section.section} data-setup-config-value={section.section}>
-          {current.map((row) => (
-            <div key={row.field}>
-              <dt>{row.field}</dt>
-              <dd>{row.value}</dd>
-            </div>
-          ))}
+    <Card {...props}>
+      {known ? (
+        <dl className="setup__receipt" data-setup-config-value="agent">
+          <div>
+            <dt>{t('ui.setup.config.field.model')}</dt>
+            <dd data-setup-agent-model>{modelLabel(known)}</dd>
+          </div>
         </dl>
-      ) : section.currentUnavailable ? null : (
-        <p className="field__hint" data-setup-config-value={section.section}>{t('ui.setup.config.no_value')}</p>
+      ) : (
+        <p className="field__hint" data-setup-agent="missing">{t('ui.setup.config.agent.missing')}</p>
       )}
-
-      {section.section === 'agent' ? (
-        <AgentProviderRecord t={t} linked={providerRecord(section, receipt)} />
-      ) : null}
-
-      {fields.length > 0 ? (
-        <div className="setup-config__row" data-setup-config-form={section.section}>
-          {orgError ? (
-            <div className="form-alert" role="alert" id={formErrorId} data-setup-config-form-error={section.section}>
-              {t(ORG_ERROR[orgError] ?? 'ui.setup.config.error.field_charset')}
-            </div>
-          ) : null}
-          {fields.map((field) => (
-            <div className="field" key={field.name}>
-              <label htmlFor={inputId(field.name, field.kind)}>
-                {t(`ui.setup.config.field.${field.name}`)}
-              </label>
-              {field.kind === 'select' ? (
-                <select
-                  id={inputId(field.name, field.kind)}
-                  className="setup-config__select"
-                  value={draft[field.name] ?? ''}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setDraft((value) => ({ ...value, [field.name]: event.target.value }));
-                    if (preview) props.onDiscard(section.section);
-                  }}
-                >
-                  <option value="">{t('ui.setup.config.choose')}</option>
-                  {choices.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              ) : field.kind === 'toggle' ? (
-                <input
-                  id={inputId(field.name, field.kind)}
-                  type="checkbox"
-                  checked={(draft[field.name] ?? 'true') !== 'false'}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setDraft((value) => ({ ...value, [field.name]: String(event.target.checked) }));
-                    if (preview) props.onDiscard(section.section);
-                  }}
-                />
-              ) : (
-                <input
-                  id={inputId(field.name, field.kind)}
-                  type="text"
-                  value={draft[field.name] ?? ''}
-                  maxLength={field.name === 'organizationName' ? 120 : 200}
-                  required={field.name === 'organizationName' ? undefined : true}
-                  aria-invalid={field.name === 'organizationName' && orgError ? true : undefined}
-                  aria-describedby={field.name === 'organizationName' && orgError ? formErrorId : undefined}
-                  placeholder={field.name === 'organizationName' ? t('ui.setup.config.field.organizationName_hint') : undefined}
-                  disabled={busy}
-                  onChange={(event) => {
-                    setDraft((value) => ({ ...value, [field.name]: event.target.value }));
-                    if (preview) props.onDiscard(section.section);
-                  }}
-                />
-              )}
-            </div>
-          ))}
+      {saved || !known ? null : (
+        <div className="setup__ai-actions">
           <button
             className="btn btn--secondary"
             type="button"
-            data-setup-config-preview-submit={section.section}
-            disabled={!canPreview}
-            onClick={() => props.onPreview(section.section, values)}
+            data-setup-config-apply="agent"
+            disabled={busy}
+            onClick={() => props.onApply('agent', { provider: AGENT_PROVIDER, model: known })}
           >
-            {t('ui.setup.config.preview')}
+            {t('ui.setup.config.apply')}
           </button>
         </div>
-      ) : null}
+      )}
+    </Card>
+  );
+}
 
-      {preview && section.section !== 'operational' ? (
-        <div className="setup-config__diff" ref={previewRef} tabIndex={-1} aria-live="polite" data-setup-config-preview={section.section}>
-          <h4>{t('ui.setup.config.preview_title')}</h4>
-          {preview.changes.length > 0 ? (
-            <dl className="setup__receipt">
-              {preview.changes.map((change) => (
-                <div key={change.field}>
-                  <dt>{change.field}</dt>
-                  <dd>{change.from ?? t('ui.setup.config.no_value')} → {change.to ?? t('ui.setup.config.no_value')}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : <p className="field__hint">{t('ui.setup.config.no_changes')}</p>}
-          <div className="setup__ai-actions">
+function AppearanceCard(props: CardProps & {
+  onApply: (section: SectionId, values: SectionInput) => void;
+}) {
+  const { t, section, chip, busy } = props;
+  const choices = choicesFor(section);
+  const currentPreset = textOf(section.current?.preset) || choices[0] || '';
+  const currentName = textOf(section.current?.organizationName);
+  const [preset, setPreset] = useState(currentPreset);
+  const [name, setName] = useState(currentName);
+
+  // The service stays the authority: a refreshed read-back replaces the draft.
+  useEffect(() => {
+    setPreset(currentPreset);
+    setName(currentName);
+  }, [currentPreset, currentName]);
+
+  const orgError = organizationNameError(name);
+  const dirty = preset !== currentPreset || name.trim() !== currentName.trim();
+  const saved = chip === 'passed';
+  const values: SectionInput = { preset };
+  if (name.trim()) values.organizationName = name.trim();
+  const errorId = 'setup-config-form-error-appearance';
+
+  return (
+    <Card {...props} hideChip={dirty}>
+      <div className="setup-config__row" data-setup-config-form="appearance">
+        <div className="field">
+          <label htmlFor="setup-config-input-appearance">{t('ui.setup.config.field.preset')}</label>
+          <div className="input-shell">
+            <select
+              id="setup-config-input-appearance"
+              value={preset}
+              disabled={busy || choices.length === 0}
+              onChange={(event) => setPreset(event.target.value)}
+            >
+              {choices.map((option) => <option key={option} value={option}>{presetName(option, t)}</option>)}
+            </select>
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="setup-config-input-appearance-name">{t('ui.setup.config.field.organizationName')}</label>
+          <div className="input-shell">
+            <input
+              id="setup-config-input-appearance-name"
+              type="text"
+              value={name}
+              maxLength={120}
+              placeholder={t('ui.setup.config.field.organizationName_hint')}
+              aria-invalid={orgError ? true : undefined}
+              aria-describedby={orgError ? errorId : undefined}
+              disabled={busy}
+              onChange={(event) => setName(event.target.value)}
+            />
+          </div>
+        </div>
+      </div>
+      {orgError ? (
+        <div className="form-alert" role="alert" id={errorId} data-setup-config-form-error="appearance">
+          {t(ORG_ERROR[orgError] ?? 'ui.setup.config.error.field_charset')}
+        </div>
+      ) : null}
+      {saved && !dirty ? null : (
+        <div className="setup__ai-actions">
+          <button
+            className="btn btn--secondary"
+            type="button"
+            data-setup-config-apply="appearance"
+            disabled={busy || orgError !== null || !preset}
+            onClick={() => props.onApply('appearance', values)}
+          >
+            {t('ui.setup.config.apply')}
+          </button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function OptionalCard(props: CardProps & {
+  onApply: (section: SectionId, values: SectionInput) => void;
+  onPostpone: (section: SectionId) => void;
+}) {
+  const { t, section, chip, busy } = props;
+  const isNotifications = section.section === 'notifications';
+  const [name, setName] = useState(() => t('ui.setup.config.notifications.name_default'));
+  const [checkType, setCheckType] = useState<string>(CHECK_TYPES[0]);
+  const [enabled, setEnabled] = useState(true);
+  const saved = chip === 'passed';
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+
+  const postpone = () => {
+    // A deferred section folds away so the card matches its "later" badge.
+    if (detailsRef.current) detailsRef.current.open = false;
+    props.onPostpone(section.section);
+  };
+
+  const apply = () => props.onApply(
+    section.section,
+    isNotifications
+      ? { kind: 'internal', name: name.trim(), enabled: true }
+      : { checkType, enabled },
+  );
+
+  return (
+    <details ref={detailsRef} className="setup-config setup-config--optional" data-setup-section={section.section} data-setup-section-status={chip}>
+      <summary className="setup-config__summary">
+        <h3>{t(`ui.setup.config.section.${section.section}`)}</h3>
+        <Chip t={t} section={section} chip={chip} />
+      </summary>
+      <div className="setup-config__body">
+        {isNotifications ? (
+          <div className="field">
+            <label htmlFor="setup-config-input-notifications">{t('ui.setup.config.field.name')}</label>
+            <div className="input-shell">
+              <input
+                id="setup-config-input-notifications"
+                type="text"
+                value={name}
+                maxLength={120}
+                disabled={busy}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="field">
+              <label htmlFor="setup-config-input-monitoring">{t('ui.setup.config.field.checkType')}</label>
+              <div className="input-shell">
+                <select
+                  id="setup-config-input-monitoring"
+                  value={checkType}
+                  disabled={busy}
+                  onChange={(event) => setCheckType(event.target.value)}
+                >
+                  {CHECK_TYPES.map((type) => <option key={type} value={type}>{t(`ui.setup.config.check.${type}`)}</option>)}
+                </select>
+              </div>
+            </div>
+            <label className="setup-config__check" htmlFor="setup-config-input-monitoring-enabled">
+              <input
+                id="setup-config-input-monitoring-enabled"
+                type="checkbox"
+                checked={enabled}
+                disabled={busy}
+                onChange={(event) => setEnabled(event.target.checked)}
+              />
+              {t('ui.setup.config.field.enabled')}
+            </label>
+          </>
+        )}
+        <div className="setup__ai-actions">
+          {saved ? null : (
             <button
-              className="btn btn--primary"
+              className="btn btn--secondary"
               type="button"
               data-setup-config-apply={section.section}
-              disabled={preview.changes.length === 0 || busy}
-              onClick={() => props.onApply(section.section, values)}
+              disabled={busy || (isNotifications && !name.trim())}
+              onClick={apply}
             >
               {t('ui.setup.config.apply')}
             </button>
-            <button className="btn btn--secondary" type="button" onClick={() => props.onDiscard(section.section)}>
-              {t('ui.setup.config.discard')}
+          )}
+          {chip === 'postponed' || saved ? null : (
+            <button
+              className="btn btn--secondary"
+              type="button"
+              data-setup-config-postpone={section.section}
+              disabled={busy}
+              onClick={postpone}
+            >
+              {t('ui.setup.config.postpone')}
             </button>
-          </div>
+          )}
         </div>
-      ) : null}
+      </div>
+    </details>
+  );
+}
 
-      {receipt ? (
-        <div className="form-note" ref={receiptRef} tabIndex={-1} data-setup-config-receipt={section.section}>
-          <div>
-            <h4>{t('ui.setup.config.receipt_title')}</h4>
-            <p className="field__hint" data-setup-config-receipt-status={receipt.status}>{checkLabel(receipt.status, t)}</p>
-            {readback.length > 0 ? (
-              <dl className="setup__receipt">
-                {readback.map((field) => (
-                  <div key={field.field}>
-                    <dt>{field.field}</dt>
-                    <dd>{field.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
+function OperationalCard(props: CardProps & {
+  mode: string | null;
+  ownerName: string | null;
+  receipt: SectionDecision | null;
+  riskItem: ChecklistItem | null;
+  onApply: (section: SectionId, values: SectionInput) => void;
+  onDeclare: (section: SectionId, values: SectionInput) => void;
+  onAcceptRisk: (section: SectionId, item: string, reason: string) => void;
+}) {
+  const { t, section, chip, busy, receipt } = props;
+  const [riskReason, setRiskReason] = useState('');
+  const [riskConfirmed, setRiskConfirmed] = useState(false);
+  const showRisk = props.riskItem !== null && props.mode === 'prod';
+  // The service answers ``applied`` for an origin write and keeps the section
+  // itself pending until the production backup is declared; the card says so.
+  const shownChip: SectionChip = chip === 'pending' && receipt?.status === 'applied' ? 'passed' : chip;
 
-      {section.section === 'operational' ? (
-        <OperationalForms
-          t={t}
-          busy={busy}
-          preview={preview}
-          receipt={receipt}
-          state={section.operational ?? receipt?.operational ?? null}
-          onPreview={props.onPreview}
-          onApply={props.onApply}
-          onDeclare={props.onDeclare}
-        />
-      ) : null}
+  return (
+    <Card {...props} chip={shownChip} hideChip={shownChip === 'pending'}>
+      <OperationalForms
+        t={t}
+        busy={busy}
+        prod={props.mode === 'prod'}
+        ownerName={props.ownerName}
+        receipt={receipt}
+        state={receipt?.operational ?? section.operational ?? null}
+        onApply={props.onApply}
+        onDeclare={props.onDeclare}
+      />
 
       {showRisk && props.riskItem ? (
         <div className="form-note" data-setup-config-risk={section.section}>
@@ -579,26 +589,28 @@ function SectionCard(props: SectionCardProps) {
             <p className="field__hint" data-setup-config-risk-evidence={props.riskItem.id}>{props.riskItem.evidence}</p>
             <div className="field">
               <label htmlFor={`setup-config-risk-reason-${section.section}`}>{t('ui.setup.config.risk_reason')}</label>
-              <input
-                id={`setup-config-risk-reason-${section.section}`}
-                type="text"
-                value={riskReason}
-                maxLength={200}
-                disabled={busy}
-                onChange={(event) => setRiskReason(event.target.value)}
-              />
-            </div>
-            <div className="setup-config__row">
-              <label htmlFor={`setup-config-risk-confirm-${section.section}`}>
+              <div className="input-shell">
                 <input
-                  id={`setup-config-risk-confirm-${section.section}`}
-                  type="checkbox"
-                  checked={riskConfirmed}
+                  id={`setup-config-risk-reason-${section.section}`}
+                  type="text"
+                  value={riskReason}
+                  maxLength={200}
                   disabled={busy}
-                  onChange={(event) => setRiskConfirmed(event.target.checked)}
-                />{' '}
-                {t('ui.setup.config.risk_confirm')}
-              </label>
+                  onChange={(event) => setRiskReason(event.target.value)}
+                />
+              </div>
+            </div>
+            <label className="setup-config__check" htmlFor={`setup-config-risk-confirm-${section.section}`}>
+              <input
+                id={`setup-config-risk-confirm-${section.section}`}
+                type="checkbox"
+                checked={riskConfirmed}
+                disabled={busy}
+                onChange={(event) => setRiskConfirmed(event.target.checked)}
+              />
+              {t('ui.setup.config.risk_confirm')}
+            </label>
+            <div className="setup__ai-actions">
               <button
                 className="btn btn--secondary"
                 type="button"
@@ -615,27 +627,7 @@ function SectionCard(props: SectionCardProps) {
           </div>
         </div>
       ) : null}
-
-      {section.postponable && chip !== 'postponed' ? (
-        <div className="setup__ai-actions">
-          <button
-            className="btn btn--secondary"
-            type="button"
-            data-setup-config-postpone={section.section}
-            disabled={busy}
-            onClick={() => props.onPostpone(section.section)}
-          >
-            {t('ui.setup.config.postpone')}
-          </button>
-        </div>
-      ) : null}
-
-      {props.appUsable ? (
-        <a className="setup-config__link" href={route} data-setup-config-link={section.section}>
-          {t('ui.setup.config.open_settings')}
-        </a>
-      ) : <p className="field__hint">{t('ui.setup.config.settings_later')}</p>}
-    </article>
+    </Card>
   );
 }
 
@@ -652,25 +644,19 @@ export interface VerifyPanelProps {
 
 export function VerifyPanel(props: VerifyPanelProps) {
   const { t, checklist } = props;
+  const failed = checklist === null || checklist.items.some((item) => item.status === 'failed');
   return (
     <section className="setup__ai" aria-labelledby="setup-verify-title" data-setup-panel="verify" data-setup-state={props.state}>
       <h2 id="setup-verify-title" tabIndex={-1} ref={props.headingRef}>{t('ui.setup.verify.title')}</h2>
-      <p className="setup__lead">{t('ui.setup.verify.lead')}</p>
       {checklist ? (
         <>
-          <p className="setup__state">
-            {t('ui.setup.verify.mode')} <span className="setup__state-value" data-setup-verify-mode>{checklist.mode ?? '—'}</span>
-          </p>
           <ol className="setup-verify" data-setup-verify="checklist">
-            {checklist.items.map((item) => (
+            {listedItems(checklist.items).map((item) => (
               <li key={item.id} className="setup-verify__item" data-setup-verify-item={item.id} data-setup-verify-status={item.status}>
                 <div className="setup-verify__head">
                   <h3>{checklistLabel(item.id, t)}</h3>
                   <span className="setup-step__badge" role="status" data-setup-chip={item.status}>{checkLabel(item.status, t)}</span>
                 </div>
-                {item.evidence ? (
-                  <p className="field__hint" data-setup-verify-evidence={item.id}>{item.evidence}</p>
-                ) : <p className="field__hint" data-setup-verify="no-evidence">{t('ui.setup.verify.no_evidence')}</p>}
               </li>
             ))}
           </ol>
@@ -679,16 +665,17 @@ export function VerifyPanel(props: VerifyPanelProps) {
         <p className="form-note" data-setup-verify="unknown">{t('ui.setup.verify.unknown')}</p>
       )}
       <div className="setup__ai-actions">
-        <button className="btn btn--secondary" type="button" id="setup-verify-again" onClick={props.onVerify} disabled={props.verifying}>
-          {props.verifying ? t('ui.setup.config.verifying') : t('ui.setup.verify.again')}
-        </button>
+        {failed ? (
+          <button className="btn btn--secondary" type="button" id="setup-verify-again" onClick={props.onVerify} disabled={props.verifying}>
+            {props.verifying ? t('ui.setup.config.verifying') : t('ui.setup.verify.again')}
+          </button>
+        ) : null}
         {!props.appUsable ? (
           <button className="btn btn--secondary" type="button" id="setup-verify-back" onClick={props.onBack}>
             {t('ui.setup.verify.back')}
           </button>
         ) : null}
       </div>
-      <p className="field__hint">{t('ui.setup.verify.next')}</p>
       {props.appUsable ? <a className="setup-config__link" href={SECTION_ROUTES.operational}>{t('ui.setup.config.open_settings')}</a> : null}
     </section>
   );
@@ -705,6 +692,7 @@ export interface FinishPanelProps {
   completeError: CompletionCode | null;
   onDownload: () => void;
   onRetry: () => void;
+  onBack: () => void;
   onConfirm: () => void;
 }
 
@@ -722,9 +710,39 @@ function completionMessage(code: CompletionCode, t: Translator): string {
   }
 }
 
+/** A raw engine id never reaches the page. */
+function engineText(engine: string | boolean | null | undefined, t: Translator): string {
+  if (typeof engine !== 'string') return '';
+  if (engine === 'postgresql') return t('ui.setup.storage.engine_postgres');
+  if (engine === 'sqlite') return t('ui.setup.storage.engine_sqlite');
+  return engine;
+}
+
 function shown(value: string | boolean | null | undefined): string {
   if (typeof value === 'boolean') return value ? '✓' : '—';
   return value && String(value).trim() ? String(value) : '—';
+}
+
+/** The decisions the installation ends with, said as outcomes, not service ids. */
+export function SetupSummary({ t, report }: { t: Translator; report: SetupReport }) {
+  return (
+    <dl className="setup__receipt" data-setup-summary>
+      <div>
+        <dt>{t('ui.setup.finish.owner')}</dt>
+        <dd data-setup-summary-field="owner">{shown(report.owner.username)}</dd>
+      </div>
+      <div>
+        <dt>{t('ui.setup.finish.storage_engine')}</dt>
+        <dd data-setup-summary-field="storage">{shown(engineText(report.storage.engine, t))}</dd>
+      </div>
+      <div>
+        <dt>{t('ui.setup.finish.ai_provider')}</dt>
+        <dd data-setup-summary-field="ai">{report.ai.provider
+          ? t('ui.setup.finish.ai_connected')
+          : report.ai.pending ? t('ui.setup.finish.ai_deferred') : t('ui.setup.finish.ai_postponed')}</dd>
+      </div>
+    </dl>
+  );
 }
 
 /**
@@ -735,12 +753,9 @@ function shown(value: string | boolean | null | undefined): string {
  */
 export function FinishPanel(props: FinishPanelProps) {
   const { t, report } = props;
-  const passed = report ? report.checklist.filter((item) => item.status === 'passed').length : 0;
-  const total = report ? report.checklist.length : 0;
   return (
     <section className="setup__ai" aria-labelledby="setup-finish-title" data-setup-finish data-setup-state={report?.state ?? ''}>
       <h2 id="setup-finish-title" tabIndex={-1} ref={props.headingRef}>{t('ui.setup.finish.title')}</h2>
-      <p className="setup__lead">{t('ui.setup.finish.lead')}</p>
       <div className="setup__messages" aria-live="polite" aria-atomic="true" data-setup-finish-status>
         {props.loading ? <p className="form-note" role="status">{t('ui.setup.finish.report_loading')}</p> : null}
         {props.error ? (
@@ -752,64 +767,22 @@ export function FinishPanel(props: FinishPanelProps) {
       </div>
       {report ? (
         <section aria-labelledby="setup-finish-report-title" data-setup-finish-report>
-          <h3 id="setup-finish-report-title">{t('ui.setup.finish.report_title')}</h3>
-          <dl className="setup__receipt">
-            <div>
-              <dt>{t('ui.setup.finish.mode')}</dt>
-              <dd data-setup-finish-field="mode">{shown(report.mode)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.owner')}</dt>
-              <dd data-setup-finish-field="owner">{shown(report.owner.username)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.ai_status')}</dt>
-              <dd data-setup-finish-field="ai-status">{shown(report.ai.status)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.ai_provider')}</dt>
-              <dd data-setup-finish-field="ai-provider">{shown(report.ai.provider)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.ai_model')}</dt>
-              <dd data-setup-finish-field="ai-model">{shown(report.ai.model)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.storage_engine')}</dt>
-              <dd data-setup-finish-field="storage-engine">{shown(report.storage.engine)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.storage_status')}</dt>
-              <dd data-setup-finish-field="storage-status">{shown(report.storage.status)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.checks')}</dt>
-              <dd data-setup-finish-field="checks">{t('ui.setup.finish.checks_value', { passed, total })}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.verified_at')}</dt>
-              <dd data-setup-finish-field="verified-at">{shown(report.verifiedAt)}</dd>
-            </div>
-            <div>
-              <dt>{t('ui.setup.finish.instance')}</dt>
-              <dd data-setup-finish-field="instance">{shown(report.instanceId)}</dd>
-            </div>
-            {report.reportDigest ? (
-              <div>
-                <dt>{t('ui.setup.finish.digest')}</dt>
-                <dd data-setup-finish-field="digest"><code>{report.reportDigest}</code></dd>
-              </div>
-            ) : null}
-          </dl>
+          <h3 className="sr-only" id="setup-finish-report-title">{t('ui.setup.finish.report_title')}</h3>
+          <SetupSummary t={t} report={report} />
         </section>
       ) : null}
       <div className="setup__ai-actions">
+        <button className="btn btn--secondary" type="button" id="setup-finish-back" onClick={props.onBack}>
+          {t('ui.setup.finish.back')}
+        </button>
         <button className="btn btn--secondary" type="button" id="setup-finish-download" onClick={props.onDownload} disabled={!report}>
           {t('ui.setup.finish.download')}
         </button>
-        <button className="btn btn--secondary" type="button" id="setup-finish-report-retry" onClick={props.onRetry} disabled={props.loading}>
-          {props.loading ? t('ui.setup.finish.report_loading') : t('ui.setup.finish.report_retry')}
-        </button>
+        {props.error ? (
+          <button className="btn btn--secondary" type="button" id="setup-finish-report-retry" onClick={props.onRetry} disabled={props.loading}>
+            {props.loading ? t('ui.setup.finish.report_loading') : t('ui.setup.finish.report_retry')}
+          </button>
+        ) : null}
         <button
           className="btn btn--primary"
           type="button"
@@ -820,7 +793,6 @@ export function FinishPanel(props: FinishPanelProps) {
           {props.completing ? t('ui.setup.finish.confirming') : t('ui.setup.finish.confirm')}
         </button>
       </div>
-      <p className="field__hint">{t('ui.setup.finish.confirm_hint')}</p>
     </section>
   );
 }

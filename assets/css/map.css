@@ -29,6 +29,10 @@
   color: var(--muted);
 }
 
+.map-page__meta-part {
+  white-space: nowrap;
+}
+
 .infra-tabs {
   display: inline-flex;
   gap: 4px;
@@ -860,6 +864,135 @@ html[data-theme="dark"] .map-label--city {
   color: var(--muted);
 }
 
+/* ------------------------------------------------------------- pre-map layer */
+
+/* A software WebGL context can take seconds to draw the basemap. Until it is
+   ready the stage still shows the sites: the same coordinates projected into
+   the box, so the view never looks like an empty grid with a spinner. */
+.map-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.map-preview__marker {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: calc(100% - 24px);
+  padding: 7px 12px;
+  background: var(--paper);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.1;
+}
+
+.map-preview__dot {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--teal-600);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--teal-600) 18%, transparent);
+}
+
+.map-preview__count {
+  font-weight: 600;
+}
+
+.map-preview__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.map-preview__note {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 92px);
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.map-status {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 7px 14px;
+  background: var(--paper);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  box-shadow: var(--shadow-sm);
+}
+
+/* While the schematic chips are on the stage they already say the map is
+   being drawn; the pill stays for screen readers only, so it cannot sit on
+   top of the note at the foot of a narrow canvas. */
+.map-status--quiet {
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* No canvas: the sites are listed above the zoom pill instead of at their
+   projected coordinates, which would put them under the error card. */
+.map-fallback {
+  position: absolute;
+  left: 84px;
+  right: 12px;
+  bottom: 16px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.map-fallback > .map-preview__marker {
+  position: static;
+  transform: none;
+}
+
+.map-stage > .map-error {
+  top: 12px;
+  left: 12px;
+  right: 64px;
+  transform: none;
+  width: auto;
+  z-index: 6;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.map-stage > .map-error p {
+  flex: 1 1 220px;
+  margin: 0;
+}
+
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1240px) {
@@ -926,6 +1059,32 @@ html[data-theme="dark"] .map-label--city {
 }
 
 @media (max-width: 720px) {
+  /* The stage ends inside the phone viewport: the map is the screen's job,
+     and half a canvas of pale background read as an empty map. */
+  .map-stage {
+    height: calc(100dvh - 532px);
+    min-height: 300px;
+  }
+  .map-stage > .map-canvas {
+    min-height: 0;
+  }
+  /* Phone: the control stack moves to the free right edge and drops the base
+     toggle, which already lives in the Capas popover. */
+  .map-controls {
+    top: 60px;
+    right: 12px;
+    bottom: auto;
+    left: auto;
+    padding: 4px;
+    gap: 2px;
+  }
+  .map-controls .icon-button {
+    width: 36px;
+    height: 36px;
+  }
+  .map-controls__base {
+    display: none;
+  }
   .map-toolbar {
     padding: 8px;
   }

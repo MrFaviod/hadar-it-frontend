@@ -48,6 +48,41 @@ html[data-theme] .topbar {
   text-transform: uppercase;
 }
 
+/* View controls live here only on a phone; the toolbar above 720 px keeps
+   them inline and this block stays hidden. */
+.graph-filters__view {
+  display: none;
+  gap: 14px;
+}
+
+.graph-filters__view-title {
+  margin: 0;
+  color: var(--slate-500);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.graph-segmented--block {
+  display: flex;
+  width: 100%;
+}
+
+.graph-segmented--block .graph-segmented__button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.graph-filters__view-actions {
+  display: grid;
+  gap: 8px;
+}
+
+.graph-filters__view-actions .btn {
+  justify-content: flex-start;
+}
+
 .graph-toolbar__spacer {
   flex: 1 1 auto;
 }
@@ -114,6 +149,18 @@ html[data-theme] .topbar {
   display: none;
 }
 
+.graph-filters__close {
+  display: none;
+}
+
+/* The toggle stays visible while the sheet is open, so it also carries the
+   pressed state that says the panel below it belongs to this button. */
+.graph-filters-toggle[aria-expanded="true"] {
+  background: var(--teal-100);
+  border-color: var(--teal-700);
+  color: var(--teal-700);
+}
+
 /* --------------------------------------------------------------------- layout */
 
 .graph-layout {
@@ -130,18 +177,14 @@ html[data-theme] .topbar {
 /* -------------------------------------------------------------------- filters */
 
 .graph-filters {
-  position: sticky;
-  top: calc(var(--topbar-h) + 16px);
   display: grid;
   align-content: start;
   gap: 14px;
-  max-height: calc(100vh - var(--topbar-h) - 40px);
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--paper);
   box-shadow: var(--shadow-sm);
-  overflow: auto;
 }
 
 .graph-filters__head {
@@ -300,6 +343,7 @@ html[data-theme] .topbar {
 /* --------------------------------------------------------------------- canvas */
 
 .graph-canvas-wrap {
+  position: relative;
   min-width: 0;
 }
 
@@ -429,6 +473,19 @@ body.graph-workspace-expanded {
   cursor: grabbing;
 }
 
+.gnode__leader {
+  stroke: var(--slate-400);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.gnode.is-selected .gnode__leader {
+  opacity: 0.9;
+}
+
 .gnode__halo {
   fill: none;
   stroke: transparent;
@@ -462,7 +519,8 @@ body.graph-workspace-expanded {
 .gnode__label {
   fill: var(--text);
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
   paint-order: stroke;
   stroke: var(--paper);
   stroke-width: 3px;
@@ -634,17 +692,14 @@ body.graph-workspace-expanded {
 /* ------------------------------------------------------------------- overlays */
 
 .graph-zoom {
-  position: absolute;
-  bottom: 14px;
-  left: 14px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
+  margin-left: auto;
+  padding: 2px;
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   background: var(--paper);
-  box-shadow: var(--shadow-md);
 }
 
 .graph-zoom .icon-button {
@@ -1075,6 +1130,18 @@ body.graph-workspace-expanded {
     flex: 1 1 auto;
   }
 
+  .graph-toolbar .btn,
+  .graph-mode__button,
+  .graph-segmented__button {
+    min-height: 44px;
+  }
+
+  .graph-zoom .icon-button {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+  }
+
   .graph-mode,
   .graph-segmented {
     flex: 1 1 auto;
@@ -1126,10 +1193,67 @@ body.graph-workspace-expanded {
     padding: 6px 11px;
     font-size: 10.5px;
   }
+}
 
-  .graph-zoom {
-    bottom: 10px;
-    left: 10px;
+@media (max-width: 720px) {
+  /* The canvas has to end inside the phone viewport: the page keeps its
+     scroll for the inspector, but the graph itself is what the screen is
+     for. 500px is the header, filters, tabs and toolbar above it at 390. */
+  .graph-canvas {
+    height: calc(100dvh - 500px);
+    min-height: 300px;
+    max-height: 560px;
+  }
+  /* The four family names fit in two compact columns at 390; a scroll strip
+     cut the last one and read as a broken label. */
+  .graph-legend {
+    position: static;
+    display: grid;
+    grid-template-columns: auto auto;
+    flex-wrap: nowrap;
+    gap: 2px 8px;
+    max-width: none;
+    margin: 8px 0 0;
+    padding: 5px 8px;
+    font-size: 10px;
+    line-height: 1.25;
+    overflow: visible;
+  }
+  .graph-legend__item {
+    white-space: nowrap;
+  }
+  /* One toolbar row leaves the canvas, and the first nodes, on screen. The
+     controls that leave the toolbar reappear at the top of the Filtros panel. */
+  .graph-toolbar__group,
+  .graph-toolbar > .btn:not(.graph-filters-toggle) {
+    display: none;
+  }
+
+  .graph-filters__view {
+    display: grid;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .graph-filters__close {
+    display: inline-flex;
+  }
+
+  /* A bottom sheet keeps the whole panel and its own scroll inside the phone
+     viewport; anchored to the page it started below the fold. */
+  .graph-filters.is-open {
+    position: fixed;
+    z-index: 40;
+    inset: auto 12px 12px;
+    max-height: min(78vh, 720px);
+    overflow: auto;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+  }
+
+  .graph-filters__view-actions .btn[aria-pressed="true"] {
+    background: var(--slate-100);
+    color: var(--text);
   }
 }
 

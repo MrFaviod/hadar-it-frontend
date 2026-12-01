@@ -132,6 +132,7 @@
       floors: list(mapsOf(app).floors).length,
       rooms: list(mapsOf(app).rooms).length,
       plans: list(mapsOf(app).plans).length,
+      unplaced: assets.filter(function (asset) { return !asset.site; }).length,
       cameras: assets.filter(function (asset) { return asset.category === 'camaras'; }).length
     };
   }

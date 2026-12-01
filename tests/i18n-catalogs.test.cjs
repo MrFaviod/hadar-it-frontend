@@ -58,8 +58,11 @@ test('D2 every key follows the flat dotted ui.* format with a stable namespace',
     assert.match(key, /^[a-z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/, key + ' is not a flat dotted key');
     assert.ok(key.startsWith('ui.'), key + ' is not a frontend ui.* key');
     assert.equal(typeof es[key], 'string');
-    assert.ok(es[key].trim().length > 0, key + ' has an empty Spanish message');
-    assert.ok(en[key].trim().length > 0, key + ' has an empty English message');
+    // A retired lead or hint keeps its key with an empty message in both
+    // languages and is no longer rendered; a half-retired key is a bug.
+    assert.equal(es[key] === '', en[key] === '', key + ' is retired in one language only');
+    assert.ok(es[key] === '' || es[key].trim().length > 0, key + ' has a blank Spanish message');
+    assert.ok(en[key] === '' || en[key].trim().length > 0, key + ' has a blank English message');
   }
 });
 
@@ -98,10 +101,9 @@ test('D5 keys are never assembled at runtime', () => {
 // line keeps its layout while both counts select their own plural form.
 test('S3 the languages section copy uses the tú forms of the shipped Spanish catalog', () => {
   const expected = {
-    'ui.translations.lead': 'Consulta la cobertura por idioma, exporta o importa catálogos y revisa las traducciones personalizadas.',
-    'ui.translations.no_view': 'Necesitas el permiso system.view para ver las traducciones.',
+    'ui.translations.no_view': 'Tu cuenta no puede ver las traducciones.',
     'ui.translations.missing.choose_locale': 'Elige un idioma para ver sus claves faltantes.',
-    'ui.translations.import.lead': 'Pega o elige un catálogo JSON o PO. Validar no escribe nada; importar guarda en la capa personalizada, que una actualización del núcleo no borra.',
+    'ui.translations.import.lead': 'Validar solo revisa. Importar guarda tus traducciones y una actualización no las borra.',
     'ui.translations.import.required': 'Elige un idioma y pega un catálogo.'
   };
   const voseo = /(?<![\wáéíóúñ])(Consultá|consultá|exportá|importá|Revisá|revisá|Necesitás|necesitás|Elegí|elegí|Pegá|pegá|Descargá|descargá|Podés|podés|Tenés|tenés|querés)(?![\wáéíóúñ])/;
@@ -115,18 +117,17 @@ test('S3 the languages section copy uses the tú forms of the shipped Spanish ca
 // actions in voseo keep their full meaning in the catalog's tú forms.
 test('S3 the remaining languages keys use the tú forms without losing their meaning', () => {
   const expected = {
-    'ui.translations.read_only': 'Puedes consultar la cobertura y validar catálogos. Para importar, eliminar o restablecer hace falta system.configure.',
+    'ui.translations.read_only': 'Puedes consultar y validar. Para importar, eliminar o restablecer hace falta permiso de configuración.',
     'ui.translations.permission_denied': 'No tienes permiso para esta acción.',
     'ui.translations.export.lead': 'Descarga las traducciones existentes de un idioma.',
-    'ui.translations.custom.orphaned_lead': 'Claves personalizadas que una actualización del núcleo dejó de servir; se conservan y puedes eliminarlas.'
+    'ui.translations.custom.orphaned_lead': 'Traducciones que ya no se usan. Se conservan y puedes eliminarlas.'
   };
   const voseo = /(?<![\wáéíóúñ])(Consultá|consultá|exportá|importá|Revisá|revisá|Necesitás|necesitás|Elegí|elegí|Pegá|pegá|Descargá|descargá|Podés|podés|Tenés|tenés|querés)(?![\wáéíóúñ])/;
   for (const key of Object.keys(expected)) {
     assert.equal(es[key], expected[key], key + ' keeps the tú form');
     assert.doesNotMatch(es[key], voseo, key + ' must not use voseo');
   }
-  assert.deepEqual(parameters(es['ui.translations.read_only']), [], 'the read-only limit keeps its bare permission name');
-  assert.ok(es['ui.translations.read_only'].includes('system.configure'), 'the read-only limit still names the required permission');
+  assert.doesNotMatch(es['ui.translations.read_only'], /system\./, 'the read-only limit names no internal permission');
   assert.deepEqual(parameters(es['ui.translations.custom.orphaned_lead']), [], 'the orphaned explanation declares no interpolation');
 });
 

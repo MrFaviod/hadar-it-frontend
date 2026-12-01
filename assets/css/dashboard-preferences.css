@@ -24,6 +24,11 @@
 .noc-preferences .config-section__head p { color:var(--muted); font-size:12px; line-height:1.6; }
 .noc-preference-intro { margin:20px 0 14px; }
 .noc-preference-intro p { color:var(--muted); font-size:12px; line-height:1.6; max-width:75ch; margin:7px 0; }
+.noc-temporary-mode { display:inline-flex; align-items:center; gap:8px; min-height:44px; margin-top:4px; font-size:12px; color:var(--muted); cursor:pointer; }
+.noc-hidden-head { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; margin:20px 0 0; }
+.noc-hidden-head h3 { margin:0; font-size:13px; font-weight:600; }
+.noc-hidden-head .noc-temporary-mode { margin-top:0; }
+.noc-temporary-mode input { width:16px; height:16px; margin:0; }
 .noc-layout-list { padding:0; margin:0; list-style:none; border:1px solid var(--border); border-radius:var(--radius-sm); }
 .noc-layout-list li { display:flex; gap:14px; align-items:center; flex-wrap:wrap; border-bottom:1px solid var(--border); padding:12px 14px; }
 .noc-layout-list li:last-child { border-bottom:0; }

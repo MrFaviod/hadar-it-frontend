@@ -78,7 +78,7 @@ test('T3a chat surface renders from the catalog and switches language in place',
       assert.doesNotMatch(copy, /Todavía no hay mensajes|Choose Files|No file chosen/,
         'no instruction or browser file chrome is rendered');
       const input = attrs(s.root).join(' | ');
-      assert.match(input, /Ej\.: Muéstrame los servidores de Matriz/, 'Spanish placeholder is unchanged');
+      assert.match(input, /Escribe una consulta…/, 'Spanish placeholder is unchanged');
     },
     en: (copy) => {
       assert.match(copy, /New conversation/, 'the empty conversation is named in English');
@@ -88,7 +88,8 @@ test('T3a chat surface renders from the catalog and switches language in place',
       assert.match(copy, /Attachments/, 'the English attachment action is shown');
       assert.doesNotMatch(copy, /Conversación|Proveedor|Modelo|Configuración|Todavía no hay mensajes|Adjuntos/,
         'no Spanish copy leaks into English');
-      assert.doesNotMatch(attrs(s.root).join(' | '), /Muéstrame los servidores/, 'the placeholder is translated');
+      assert.doesNotMatch(attrs(s.root).join(' | '), /Escribe una consulta|Muéstrame los servidores/, 'the placeholder is translated');
+      assert.match(attrs(s.root).join(' | '), /Type a question…/, 'the English placeholder is shown');
     }
   });
   ui.unmount();

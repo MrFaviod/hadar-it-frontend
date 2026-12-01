@@ -47,6 +47,14 @@ test('report request sends canonical family fields, actor filter and top-level g
   assert.equal(warranty.group, 'site');
 });
 
+test('report request carries the interface language, not the installation default', (t) => {
+  const { c, view } = reportsFixture(t);
+  const request = view.request('pdf');
+  assert.equal(request.locale, c.ItsmI18n.activeLocale);
+  assert.equal(request.locale, 'es');
+  assert.equal(view.request('xlsx').locale, request.locale, 'preview and download share the locale');
+});
+
 test('family field options stay inside the server allowlist and preserve group list', (t) => {
   const { c, view } = reportsFixture(t);
   const engine = c.AssetReportEngine;

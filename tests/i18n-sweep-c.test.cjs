@@ -34,9 +34,9 @@ test('S3 organization configuration renders English copy and keeps the Spanish s
   const s = setup();
   const { spanish, english, restored } = await renderBothLocales('OrganizationRelationTypes', { app: s.app });
   assert.match(spanish, /Tipos de relación/);
-  assert.match(spanish, /Vocabulario administrado por el servidor\./);
+  assert.match(spanish, /Es una jerarquía: el primero contiene al segundo/);
   assert.match(english, /Relationship types/);
-  assert.match(english, /Vocabulary managed by the server\./);
+  assert.match(english, /It is a hierarchy: the first contains the second/);
   assert.match(restored, /Tipos de relación/);
 });
 
@@ -74,10 +74,10 @@ test('S3 redundancy panel renders English copy and keeps the Spanish source', as
   const asset = s.app.assets[0];
   const { spanish, english, restored } = await renderBothLocales('OrganizationRelations', { app: s.app, asset });
   assert.match(spanish, /Redundancia/);
-  assert.match(spanish, /Grupos del servidor que incluyen este activo/);
+  assert.match(spanish, /Grupos que incluyen este activo/);
   assert.match(english, /Redundancy/);
-  assert.match(english, /Server groups that include this asset/);
-  assert.match(restored, /Grupos del servidor que incluyen este activo/);
+  assert.match(english, /Groups that include this asset/);
+  assert.match(restored, /Grupos que incluyen este activo/);
 });
 
 test('S3 extension pages render English copy and keep the Spanish source', async () => {

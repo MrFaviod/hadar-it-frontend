@@ -19,6 +19,7 @@
   // `label.pageWidthMm` changes before a new document exists, so fitting by the
   // draft would scale the old sheet to the new page width.
   const SHEET_WIDTH = /\.label-page\s*\{[^}]*?\bwidth:\s*([0-9]*\.?[0-9]+)mm/;
+  const SHEET_HEIGHT = /\.label-page\s*\{[^}]*?\bheight:\s*([0-9]*\.?[0-9]+)mm/;
 
   // A closed vocabulary prints its catalog label, never the server enum. A
   // value outside the catalog is shown as received instead of guessed.
@@ -31,6 +32,12 @@
 
   function renderedSheetMm(html) {
     const match = SHEET_WIDTH.exec(String(html || ''));
+    const value = match ? parseFloat(match[1]) : 0;
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+
+  function renderedSheetHeightMm(html) {
+    const match = SHEET_HEIGHT.exec(String(html || ''));
     const value = match ? parseFloat(match[1]) : 0;
     return Number.isFinite(value) && value > 0 ? value : 0;
   }
@@ -91,7 +98,7 @@
 
   const AssetQrPanel = {
     name: 'Phase9AssetQrPanel',
-    components: { AppIcon: window.AppIcon },
+    components: { AppIcon: window.AppIcon, AssetQrCode: AssetQrCode },
     props: { app: { type: Object, required: true }, asset: { type: Object, required: true } },
     data() {
       return {
@@ -140,9 +147,8 @@
         <div class="qr-asset-body">
           <asset-qr-code :svg="qr.svg" :label="$t('ui.qr.code.asset_aria', { name: asset.name })"></asset-qr-code>
           <div>
-            <h3>{{ asset.id }}</h3>
+            <h3>{{ asset.code || asset.name }}</h3>
             <p>{{ $t('ui.qr.panel.lead') }}</p>
-            <code>{{ privateUrl || $t('ui.qr.panel.loading_url') }}</code>
             <div class="doc-inline">
               <button type="button" class="btn btn--secondary btn--small" :disabled="!privateUrl" @click="copy(privateUrl)">{{ $t('ui.qr.panel.copy_private') }}</button>
               <a class="text-button" :href="privateReportUrl()">{{ $t('ui.qr.panel.preview_private') }}</a>
@@ -256,16 +262,61 @@
       error() {
         return this.state ? this.state.error : '';
       },
+      technicalRows() {
+        const asset = this.asset;
+        const technical = asset && asset.technical;
+        if (!technical || typeof technical !== 'object') return [];
+        const fields = typeof this.app.inventoryTechnicalFields === 'function'
+          ? this.app.inventoryTechnicalFields(asset.category)
+          : [];
+        const labels = {};
+        fields.forEach(function (field) { if (field && field.key) labels[field.key] = field.label || ''; });
+        return Object.keys(technical)
+          .filter(function (key) { return !!labels[key]; })
+          .map(function (key) {
+            return { key: key, label: labels[key], value: String(technical[key] == null ? '' : technical[key]).trim() };
+          })
+          .filter(function (row) { return !!row.value; });
+      },
+      technicalSummary() {
+        return this.technicalRows.map(function (row) { return row.label + ': ' + row.value; }).join(' · ');
+      },
       fields() {
-        if (this.publicMode) {
-          return (this.publicState.fields || []).map((key) => window.AssetReportEngine.fieldOf(key));
-        }
-        const keys = this.privateState && this.privateState.fields && this.privateState.fields.length
-          ? this.privateState.fields
-          : ['quickCode', 'name', 'category', 'site', 'location', 'status', 'responsible', 'serial', 'brand', 'model'];
-        return keys.map(function (key) {
-          return window.AssetReportEngine.fieldOf(key);
-        });
+        const keys = this.publicMode
+          ? (this.publicState.fields || [])
+          : (this.privateState && this.privateState.fields && this.privateState.fields.length
+            ? this.privateState.fields
+            : ['quickCode', 'name', 'category', 'site', 'location', 'status', 'responsible', 'serial', 'brand', 'model']);
+        const asset = this.asset || {};
+        return keys
+          .map(function (key) { return window.AssetReportEngine.fieldOf(key); })
+          .filter((field) => !!field)
+          // A section without data is hidden; an empty object is not a fact.
+          .filter((field) => field.key !== 'technical' || this.technicalRows.length > 0)
+          // A category the catalog cannot name is not printed as a raw slug.
+          .filter((field) => field.key !== 'category' || !!this.categoryName(asset.category));
+      },
+      // The identifier and the status already have their own place in the
+      // sheet header and pill; the name and quick code do too. Repeating them
+      // in the fact list is noise. The site and location read as one line in
+      // the header, so they are not repeated row by row.
+      factFields() {
+        const inHeader = ['id', 'status', 'name', 'quickCode', 'site', 'location', 'purchaseCost'];
+        return this.fields.filter((field) =>
+          inHeader.indexOf(field.key) === -1 && this.value(field.key) !== '—');
+      },
+      missingFacts() {
+        if (this.publicMode) return [];
+        const asset = this.asset || {};
+        const labels = { responsible: 'ui.reports.field_responsible', serial: 'ui.reports.field_serial', brand: 'ui.reports.field_brand', model: 'ui.reports.field_model', ip: 'ui.reports.field_ip' };
+        return Object.keys(labels).filter((key) => !String(asset[key] == null ? '' : asset[key]).trim()).map((key) => tr(labels[key]));
+      },
+      where() {
+        const asset = this.asset || {};
+        const parts = [asset.site, asset.location]
+          .map((part) => String(part == null ? '' : part).trim())
+          .filter(Boolean);
+        return parts.join(' · ');
       },
       privateQr() {
         return this.app.phase9.qr;
@@ -273,7 +324,7 @@
       orgName() {
         if (this.publicMode) return tr('ui.qr.public_org');
         const branding = this.app.phase9Settings.branding;
-        return branding && branding.name ? branding.name : tr('ui.shell.public_brand');
+        return branding && branding.name ? branding.name : '';
       }
     },
     created() {
@@ -297,18 +348,46 @@
           return;
         }
         if (!this.app.authenticated || !this.app.can('assets.view')) return;
+        if (this.app.inventoryCatalogReady === false && typeof this.app.loadInventoryCatalog === 'function') {
+          // Category labels come from the server catalog; loading it must never
+          // delay the report or replace its error with a catalog failure.
+          void this.app.loadInventoryCatalog();
+        }
         await this.app.phase9LoadPrivateReport(this.assetId);
         if (this.asset) this.app.phase9LoadQr(this.assetId);
+      },
+      categoryName(value) {
+        const ref = String(value == null ? '' : value).trim();
+        if (!ref) return '';
+        const known = typeof this.app.inventoryCategoryById === 'function' ? this.app.inventoryCategoryById(ref) : null;
+        if (known && known.label) {
+          return typeof this.app.catalogCategoryName === 'function' ? this.app.catalogCategoryName(known.label) : known.label;
+        }
+        const fallback = typeof this.app.categoryLabel === 'function' ? this.app.categoryLabel(ref) : '';
+        return fallback && fallback !== ref ? fallback : '';
       },
       value(key) {
         const asset = this.asset;
         if (!asset) return '—';
+        if (key === 'id') {
+          // The permanent identifier is meant to be copied, so the screen keeps
+          // the whole value and lets the line wrap instead of losing characters.
+          const id = String(asset.id == null ? '' : asset.id).trim();
+          return id || '—';
+        }
+        if (key === 'category') return this.categoryName(asset.category) || '—';
+        if (key === 'technical') return this.technicalSummary || '—';
         const value = asset[key];
         if (value === undefined || value === null || value === '') return '—';
         return key === 'status' ? statusLabel(value) : value;
       },
       date(value) {
         return formatDate(value);
+      },
+      copyId() {
+        if (this.asset && this.asset.id && this.app.copyText) {
+          this.app.copyText(this.asset.id, tr('ui.qr.report.copied'));
+        }
       }
     },
     template: `
@@ -319,27 +398,37 @@
           </a>
           <header class="page-head">
             <div>
-              <p class="eyebrow">{{ publicMode ? $t('ui.qr.report.eyebrow_public') : $t('ui.qr.report.eyebrow_private', { id: asset.id }) }}</p>
               <h1>{{ publicMode ? $t('ui.qr.report.title_public') : $t('ui.qr.report.title_private') }}</h1>
-              <p class="page-head__description">{{ publicMode ? $t('ui.qr.report.lead_public') : $t('ui.qr.report.lead_private') }}</p>
             </div>
             <span class="status-pill">{{ publicMode ? $t('ui.qr.report.pill_public') : $t('ui.qr.report.pill_private') }}</span>
           </header>
           <article class="qr-record">
             <header>
-              <div><p>{{ orgName }}</p><h2>{{ asset.name || asset.id }}</h2></div>
+              <div>
+                <p v-if="orgName">{{ orgName }}</p>
+                <h2>{{ asset.name || asset.code }}</h2>
+                <p v-if="where || !publicMode" class="qr-record__where">
+                  <app-icon name="map-pin"></app-icon>{{ where || $t('ui.qr.report.no_location') }}
+                </p>
+                <p v-if="asset.quickCode || asset.code" class="mono">{{ asset.quickCode || asset.code }}</p>
+              </div>
               <span class="status-pill">{{ value('status') }}</span>
             </header>
-            <dl class="doc-facts">
-              <div v-for="field in fields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ value(field.key) }}</dd></div>
+            <dl v-if="factFields.length" class="doc-facts">
+              <div v-for="field in factFields" :key="field.key"><dt>{{ field.label }}</dt><dd>{{ value(field.key) }}</dd></div>
             </dl>
+            <p v-if="missingFacts.length" class="qr-record__missing">{{ $t('ui.qr.report.missing', { fields: missingFacts.join(', ') }) }}</p>
+            <p v-if="asset.id" class="doc-help qr-record__id">
+              <span>{{ $t('ui.asset.common.permanent_id') }}</span>
+              <code :title="asset.id">{{ value('id') }}</code>
+              <button type="button" class="text-button" :aria-label="$t('ui.qr.report.copy_id_aria')" @click="copyId">{{ $t('ui.qr.report.copy_id') }}</button>
+            </p>
             <footer>
               <template v-if="!publicMode && privateQr.svg">
-                <asset-qr-code :svg="privateQr.svg" :label="$t('ui.qr.code.asset_aria', { name: asset.id })"></asset-qr-code>
-                <p>{{ $t('ui.qr.report.dest_private') }}<span class="mono">{{ privateQr.url }}</span></p>
+                <asset-qr-code :svg="privateQr.svg" :label="$t('ui.qr.code.asset_aria', { name: asset.name })"></asset-qr-code>
+                <p>{{ $t('ui.qr.report.dest_private') }}</p>
               </template>
               <p v-else-if="publicMode">{{ $t('ui.qr.report.expires', { date: date(publicState.expiresAt) }) }}<span class="mono">{{ $t('ui.qr.report.fields_visible', { count: publicState.fields.length }) }}</span></p>
-              <p v-else>{{ $t('ui.qr.report.internal') }}<span class="mono">{{ asset.id }}</span></p>
             </footer>
           </article>
         </template>
@@ -377,6 +466,7 @@
         notice: '',
         previewScale: 1,
         previewFrameHeight: PREVIEW_VIEWPORT_PX,
+        previewTimer: null,
         previewObserver: null,
         previewDisposed: false
       };
@@ -416,6 +506,8 @@
         return Math.max(1, Math.ceil(this.selection.total / Math.max(1, this.selection.limit)));
       },
       pages() {
+        const rendered = LABEL.previewPageCount(this.previewState.html);
+        if (rendered) return rendered;
         return LABEL.estimatedPages(this.selectedCount || this.previewState.assets || 0, this.label);
       },
       categoryOptions() {
@@ -436,6 +528,17 @@
       custom() {
         return this.label.formatId === 'custom';
       },
+      pickerItems() {
+        // A row without an id cannot be selected or printed; showing it as a
+        // checkbox that never toggles was the anomaly in the audit.
+        return (this.selection.items || []).filter((asset) => !!asset && !!asset.id);
+      },
+      rangeFrom() {
+        return this.selection.total ? this.selection.offset + 1 : 0;
+      },
+      rangeTo() {
+        return Math.min(this.selection.total, this.selection.offset + Math.max(0, this.pickerItems.length));
+      },
       canGenerate() {
         return this.app.can('assets.view');
       },
@@ -450,17 +553,36 @@
           ? Math.round(this.previewSheetMm * (96 / MM_PER_INCH) * 100) / 100
           : 0;
       },
+      previewSheetHeight() {
+        const height = renderedSheetHeightMm(this.previewState.html);
+        return height ? Math.round(height * (96 / MM_PER_INCH) * 100) / 100 : 0;
+      },
       previewSheetStyle() {
         return {
           '--doc-scale': String(this.previewScale),
           '--doc-sheet-width': this.previewSheetWidth ? this.previewSheetWidth + 'px' : '100%',
-          '--doc-frame-height': this.previewFrameHeight + 'px'
+          '--doc-frame-height': this.previewFrameHeight + 'px',
+          '--doc-sheet-height': this.previewScale > 0
+            ? (this.previewFrameHeight * this.previewScale) + 'px'
+            : PREVIEW_VIEWPORT_PX + 'px'
         };
       }
     },
     watch: {
       'previewState.html'() {
         this.$nextTick(this.observePreview);
+      },
+      selectedCount() {
+        this.schedulePreview();
+      },
+      'label.formatId'() {
+        this.schedulePreview();
+      },
+      'label.offset'() {
+        this.schedulePreview();
+      },
+      'label.fields'() {
+        this.schedulePreview();
       }
     },
     created() {
@@ -474,6 +596,8 @@
       // the browser can run after this point: both must find a disposed
       // component instead of re-observing a torn-down preview.
       this.previewDisposed = true;
+      if (this.previewTimer) clearTimeout(this.previewTimer);
+      this.previewTimer = null;
       if (this.previewObserver) this.previewObserver.disconnect();
       this.previewObserver = null;
     },
@@ -509,7 +633,13 @@
         // Floor the ratio so the fitted sheet can never overflow by rounding.
         const ratio = Math.min(1, Math.floor((available / sheet) * 10000) / 10000);
         this.previewScale = ratio;
-        this.previewFrameHeight = Math.round(PREVIEW_VIEWPORT_PX / ratio);
+        // The generated page has a physical height. A fixed preview window
+        // clipped the bottom rows of A4 sheets; use the page's own height so
+        // the whole sheet is visible at every column width.
+        const pageHeight = this.previewSheetHeight;
+        this.previewFrameHeight = pageHeight > 0
+          ? Math.round(pageHeight)
+          : Math.round(PREVIEW_VIEWPORT_PX / ratio);
       },
       observePreview() {
         if (this.previewDisposed) return;
@@ -535,6 +665,18 @@
         this.resetLabel();
         await this.app.phase9LoadSelection({ filters: this.filters, resetOffset: true });
         this.app.phase9LoadJobs();
+        // Composing already means seeing the sheet: the first preview is not a
+        // second step the person has to discover.
+        if (this.selectedCount) await this.preview();
+      },
+      schedulePreview() {
+        if (this.previewDisposed) return;
+        if (this.previewTimer) clearTimeout(this.previewTimer);
+        if (!this.selectedCount) return;
+        this.previewTimer = setTimeout(() => {
+          this.previewTimer = null;
+          if (!this.previewDisposed) this.preview();
+        }, 450);
       },
       resetLabel() {
         this.label = LABEL.defaultLabelOptions(this.app.phase9.settings.labelDefaults);
@@ -642,15 +784,13 @@
       <section class="page labels-page" data-od-id="labels-center">
         <header class="page-head">
           <div>
-            <p class="eyebrow">{{ $t('ui.labels.eyebrow_physical') }}</p>
             <h1>{{ $t('ui.labels.center.title') }}</h1>
-
           </div>
           <a class="btn btn--secondary" href="#/configuracion/etiquetas"><app-icon name="sliders"></app-icon>{{ $t('ui.labels.center.defaults_link') }}</a>
         </header>
         <div class="doc-workspace">
           <aside class="doc-controls">
-            <div class="doc-control-head"><p class="eyebrow">{{ $t('ui.labels.center.eyebrow_compose') }}</p><h2>{{ $t('ui.labels.center.compose_title') }}</h2></div>
+            <div class="doc-control-head"><h2>{{ $t('ui.labels.center.compose_title') }}</h2></div>
             <label class="doc-field">{{ $t('ui.labels.field.format') }}
               <select v-model="label.formatId" @change="applyFormat">
                 <option v-for="format in formats" :key="format.id" :value="format.id">{{ format.label }}</option>
@@ -669,12 +809,10 @@
               <label class="doc-field">{{ $t('ui.labels.geometry.gap_x') }}<input type="number" v-model.number="label.gapXmm" min="0" max="30" step="0.5"></label>
               <label class="doc-field">{{ $t('ui.labels.geometry.gap_y') }}<input type="number" v-model.number="label.gapYmm" min="0" max="30" step="0.5"></label>
               <label class="doc-field">{{ $t('ui.labels.geometry.columns') }}<input type="number" v-model.number="label.columns" min="1" max="12"></label>
-              <label class="doc-field">{{ $t('ui.labels.geometry.offset') }}<input type="number" v-model.number="label.offset" min="0" max="500"></label>
             </div>
-            <div class="doc-inline">
-              <label><input type="checkbox" v-model="label.logo">{{ $t('ui.labels.field.logo') }}</label>
-              <label><input type="checkbox" v-model="label.qr">{{ $t('ui.labels.field.qr') }}</label>
-            </div>
+            <label class="doc-field">{{ $t('ui.labels.geometry.offset') }}<input type="number" v-model.number="label.offset" min="0" max="500">
+              <small class="doc-help">{{ $t('ui.labels.geometry.offset_note') }}</small>
+            </label>
             <fieldset class="doc-field-options">
               <legend>{{ $t('ui.labels.center.elements_legend') }}</legend>
               <label v-for="field in fieldOptions" :key="field.key">
@@ -724,7 +862,7 @@
             </div>
             <div class="doc-section-label">
               <strong>{{ $t('ui.labels.count', { count: selectedCount }, selectedCount) }}</strong>
-              <span class="mono">{{ explicit ? $t('ui.labels.selection.manual') : $t('ui.reports.all_results') }}</span>
+              <span class="mono">{{ explicit ? $t('ui.labels.selection.manual') : $t('ui.labels.selection.auto') }}</span>
             </div>
             <div class="doc-inline">
               <button type="button" class="text-button" @click="selectAllMatching">{{ $t('ui.reports.all_results') }}</button>
@@ -734,13 +872,16 @@
             <div class="doc-asset-picker" aria-live="polite">
               <p v-if="selection.loading" class="doc-help">{{ $t('ui.labels.selection.loading') }}</p>
               <p v-else-if="selection.error" class="doc-error" role="alert">{{ selection.error }}</p>
-              <p v-else-if="!selection.items.length" class="doc-help">{{ $t('ui.labels.selection.empty') }}</p>
-              <label v-for="asset in selection.items" :key="asset.id">
-                <input type="checkbox" :checked="rowSelected(asset)" @change="toggle(asset)">
-                <span><strong>{{ asset.name }}</strong><small class="mono">{{ asset.id }} · {{ asset.code || asset.quickCode }}</small></span>
-              </label>
+              <p v-else-if="!pickerItems.length" class="doc-help">{{ $t('ui.labels.selection.empty') }}</p>
+              <template v-else>
+                <p class="doc-help">{{ $t('ui.reports.page_range', { from: rangeFrom, to: rangeTo, total: selection.total }, selection.total) }}</p>
+                <label v-for="asset in pickerItems" :key="asset.id">
+                  <input type="checkbox" :checked="rowSelected(asset)" @change="toggle(asset)">
+                  <span><strong>{{ asset.name }}</strong><small class="mono">{{ asset.code || asset.quickCode }}</small></span>
+                </label>
+              </template>
             </div>
-            <div class="doc-inline">
+            <div v-if="pageCount > 1" class="doc-inline">
               <button type="button" class="btn btn--ghost btn--small" :disabled="selection.offset === 0 || selection.loading" @click="selectionPage('previous')">← {{ $t('ui.inventory.previous') }}</button>
               <span class="mono">{{ pageNumber }} / {{ pageCount }}</span>
               <button type="button" class="btn btn--ghost btn--small" :disabled="selection.loading || selection.offset + selection.limit >= selection.total" @click="selectionPage('next')">{{ $t('ui.inventory.next') }} →</button>
@@ -750,12 +891,11 @@
           <div class="doc-preview-area">
             <header class="doc-preview-toolbar">
               <div>
-                <p class="eyebrow">{{ $t('ui.labels.center.eyebrow_preview') }}</p>
                 <h2>{{ $t('ui.labels.center.preview_title') }}</h2>
-                <p>{{ $t('ui.labels.count', { count: selectedCount }, selectedCount) }} · {{ $t('ui.labels.preview.pages', { count: pages }, pages) }} · {{ currentFormat.widthMm }} × {{ currentFormat.heightMm }} mm</p>
+                <p v-if="selectedCount">{{ $t('ui.labels.count', { count: selectedCount }, selectedCount) }} · {{ $t('ui.labels.preview.pages', { count: pages }, pages) }} · {{ currentFormat.widthMm }} × {{ currentFormat.heightMm }} mm</p>
               </div>
-              <button type="button" class="btn btn--secondary" :disabled="previewState.loading" @click="preview">
-                <app-icon name="eye"></app-icon>{{ previewState.loading ? $t('ui.labels.preview.preparing') : $t('ui.labels.preview.refresh') }}
+              <button type="button" class="btn btn--secondary" :disabled="previewState.loading || !selectedCount" @click="preview">
+                <app-icon name="eye"></app-icon>{{ previewState.loading && !previewState.html ? $t('ui.labels.preview.preparing') : $t('ui.labels.preview.refresh') }}
               </button>
             </header>
             <div v-if="previewState.html" class="doc-pages">
@@ -780,7 +920,7 @@
             <footer class="doc-output-bar">
               <div>
                 <strong>{{ $t('ui.labels.footer.count', { count: selectedCount }, selectedCount) }}</strong>
-                <p>{{ $t('ui.labels.footer.note') }}</p>
+                <p v-if="$t('ui.labels.footer.note')">{{ $t('ui.labels.footer.note') }}</p>
               </div>
               <button type="button" class="btn btn--primary" :disabled="!selectedCount || !label.fields.length || !canGenerate" data-od-id="prepare-labels" @click="generate">
                 <app-icon name="printer"></app-icon>{{ $t('ui.labels.footer.prepare') }}
@@ -795,9 +935,11 @@
   const QrSettings = {
     name: 'Phase9QrSettings',
     props: { app: { type: Object, required: true } },
+    components: { AssetQrCode: AssetQrCode },
     data() {
       return { baseUrl: '', error: '', saved: false, loading: false, loadError: '',
-        urlError: '', dirty: false, owned: false };
+        urlError: '', dirty: false, owned: false,
+        assetId: '', qrLoading: false, qrError: '', downloadName: '' };
     },
     computed: {
       settings() {
@@ -806,20 +948,36 @@
       canSave() {
         return this.app.can('config.general');
       },
-      // The private destination is a route pattern, not copy: it is built here
-      // so the template has no literal path a translator would touch.
-      privatePath() {
-        return '#/reporte/{id-permanente}';
+      assets() {
+        // The QR preview reads a real asset id; the prototype collection is demo
+        // data with ids the server does not know, so a server session uses the
+        // inventory directory and falls back to the prototype only while offline.
+        if (this.app.serverInventory) {
+          return this.app.inventory && Array.isArray(this.app.inventory.items) ? this.app.inventory.items : [];
+        }
+        return Array.isArray(this.app.assets) ? this.app.assets : [];
       },
-      example() {
-        return this.app.phase9.selection.items[0]
-          ? LABEL.assetUrl(this.baseUrl || 'https://activos.organizacion.example/', this.app.phase9.selection.items[0].id)
-          : '';
+      selectedAsset() {
+        return this.assets.find((asset) => asset.id === this.assetId) || null;
+      },
+      qr() {
+        const state = this.app.phase9.qr;
+        return state.assetId === this.assetId ? state : { svg: '', url: '', error: '', loading: false };
       }
     },
     created() {
       this.owned = true;
       this.load();
+      if (this.app.serverInventory && this.app.inventory && !this.app.inventory.loaded) this.app.loadInventory();
+      this.pickFirst();
+    },
+    watch: {
+      assets() {
+        // A cold boot paints the seeded prototype rows before the API answers;
+        // an id from that list is not an API asset and would 404 the QR read.
+        if (this.assetId && !this.assets.some((asset) => asset.id === this.assetId)) this.assetId = '';
+        this.pickFirst();
+      }
     },
     beforeUnmount() {
       this.owned = false;
@@ -829,6 +987,35 @@
         const user = this.app.currentUser || {};
         const phase9 = this.app.phase9 || {};
         return String(user.id || '') + '|' + String(phase9.sessionEpoch || '');
+      },
+      pickFirst() {
+        if (this.assetId || !this.assets.length) return;
+        this.assetId = this.assets[0].id;
+        this.loadQr();
+      },
+      async loadQr() {
+        if (!this.assetId) return;
+        const assetId = this.assetId;
+        this.qrLoading = true;
+        this.qrError = '';
+        const loaded = await this.app.phase9LoadQr(assetId);
+        if (!this.owned || this.assetId !== assetId) return;
+        this.qrLoading = false;
+        if (!loaded) this.qrError = this.qr.error || tr('ui.qr.settings.preview_error');
+      },
+      downloadQr() {
+        if (!this.qr.svg) return;
+        const asset = this.selectedAsset || {};
+        this.downloadName = 'qr-' + (asset.code || asset.quickCode || 'activo') + '.svg';
+        const blob = new Blob([this.qr.svg], { type: 'image/svg+xml' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = this.downloadName;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       },
       async load() {
         const owner = this.ownerToken();
@@ -883,30 +1070,43 @@
     template: `
       <section class="config-section doc-settings" data-od-id="qr-settings">
         <header class="config-section-head">
-          <p class="eyebrow">{{ $t('ui.qr.settings.eyebrow') }}</p>
           <h2>{{ $t('ui.qr.settings.title') }}</h2>
-          <p>{{ $t('ui.qr.settings.lead') }}</p>
         </header>
-        <form class="qr-settings-form" @submit.prevent="save" @input="saved = false; dirty = true" :aria-busy="settings.saving ? 'true' : 'false'">
-          <p v-if="loading" class="doc-help" role="status">{{ $t('ui.common.loading') }}</p>
-          <p v-else-if="loadError" class="doc-error" role="alert">{{ loadError }}</p>
-          <label class="doc-field">{{ $t('ui.qr.settings.base_url') }}
-            <input type="url" v-model="baseUrl" maxlength="400" :placeholder="$t('ui.qr.settings.base_url_placeholder')"
-                   :aria-invalid="urlError ? 'true' : 'false'"
-                   :aria-describedby="urlError ? 'qr-base-url-error' : null">
-          </label>
-          <p v-if="urlError" id="qr-base-url-error" class="doc-error">{{ urlError }}</p>
-          <p class="doc-help">{{ $t('ui.qr.settings.private_prefix') }} <code>{{ privatePath }}</code>. {{ $t('ui.qr.settings.private_note') }}</p>
-          <div v-if="example" class="qr-example">
-            <div><strong>{{ $t('ui.qr.settings.example') }}</strong><code>{{ example }}</code></div>
+        <p v-if="loading" class="doc-help" role="status">{{ $t('ui.common.loading') }}</p>
+        <p v-else-if="loadError" class="doc-error" role="alert">{{ loadError }}</p>
+        <template v-else>
+          <div class="qr-settings-preview">
+            <div class="qr-settings-picker">
+              <label class="doc-field">{{ $t('ui.qr.settings.asset') }}
+                <select v-model="assetId" @change="loadQr">
+                  <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.name }}<template v-if="asset.code || asset.quickCode"> · {{ asset.code || asset.quickCode }}</template></option>
+                </select>
+              </label>
+              <p v-if="!assets.length" class="doc-help">{{ $t('ui.qr.settings.no_assets') }}</p>
+              <p v-else-if="qrLoading" class="doc-help" role="status">{{ $t('ui.qr.code.loading') }}</p>
+              <p v-else-if="qrError" class="doc-error" role="alert">{{ qrError }}</p>
+              <p v-else-if="!qr.svg" class="doc-help">{{ $t('ui.qr.settings.preview_empty') }}</p>
+            </div>
+            <div v-if="qr.svg && !qrLoading && !qrError" class="qr-settings-code">
+              <asset-qr-code :svg="qr.svg" :label="$t('ui.qr.code.asset_aria', { name: selectedAsset ? selectedAsset.name : '' })"></asset-qr-code>
+              <button type="button" class="btn btn--secondary btn--small" @click="downloadQr">{{ $t('ui.qr.settings.download') }}</button>
+            </div>
           </div>
-          <div class="qr-access-note">
-            <app-icon name="lock"></app-icon>
-            <div><strong>{{ $t('ui.qr.settings.access_title') }}</strong><p>{{ $t('ui.qr.settings.access_lead') }}</p></div>
-          </div>
-          <p v-if="error" class="doc-error" role="alert">{{ error }}</p>
-          <button class="btn btn--primary" type="submit" :disabled="!canSave || settings.saving || loading || !settings.loaded || !!loadError">{{ settings.saving ? $t('ui.common.saving') : (saved ? $t('ui.qr.settings.saved') : $t('ui.qr.settings.save')) }}</button>
-        </form>
+          <details class="doc-advanced">
+            <summary>{{ $t('ui.qr.settings.advanced') }}</summary>
+            <form class="qr-settings-form" @submit.prevent="save" @input="saved = false; dirty = true" :aria-busy="settings.saving ? 'true' : 'false'">
+              <p class="doc-help">{{ $t('ui.qr.settings.advanced_note') }}</p>
+              <label class="doc-field">{{ $t('ui.qr.settings.base_url') }}
+                <input type="url" v-model="baseUrl" maxlength="400" :placeholder="$t('ui.qr.settings.base_url_placeholder')"
+                       :aria-invalid="urlError ? 'true' : 'false'"
+                       :aria-describedby="urlError ? 'qr-base-url-error' : null">
+              </label>
+              <p v-if="urlError" id="qr-base-url-error" class="doc-error">{{ urlError }}</p>
+              <p v-if="error" class="doc-error" role="alert">{{ error }}</p>
+              <button class="btn btn--primary" type="submit" :disabled="!canSave || settings.saving || loading || !settings.loaded || !!loadError">{{ settings.saving ? $t('ui.common.saving') : (saved ? $t('ui.qr.settings.saved') : $t('ui.qr.settings.save')) }}</button>
+            </form>
+          </details>
+        </template>
       </section>
     `
   };
@@ -930,6 +1130,12 @@
       },
       settings() {
         return this.app.phase9.settings;
+      },
+      currentFormat() {
+        return LABEL.formatOf(this.label.formatId);
+      },
+      custom() {
+        return this.label.formatId === 'custom';
       }
     },
     created() {
@@ -1020,34 +1226,37 @@
     template: `
       <section class="config-section doc-settings" data-od-id="label-settings">
         <header class="config-section-head">
-          <p class="eyebrow">{{ $t('ui.labels.eyebrow_physical') }}</p>
           <h2>{{ $t('ui.labels.settings.title') }}</h2>
-          <p>{{ $t('ui.labels.settings.lead') }}</p>
         </header>
         <form class="qr-settings-form" @submit.prevent="save" @input="saved = false; dirty = true" @change="saved = false" :aria-busy="settings.saving ? 'true' : 'false'">
           <p v-if="loading" class="doc-help" role="status">{{ $t('ui.common.loading') }}</p>
           <p v-else-if="loadError" class="doc-error" role="alert">{{ loadError }}</p>
           <label class="doc-field">{{ $t('ui.labels.settings.format_label') }}
             <select v-model="label.formatId" @change="applyFormat(); dirty = true">
-              <option v-for="format in formats" :key="format.id" :value="format.id">{{ format.label }} · {{ format.detail }}</option>
+              <option v-for="format in formats" :key="format.id" :value="format.id">{{ format.label }}</option>
             </select>
           </label>
-          <div class="doc-form-grid">
-            <label class="doc-field">{{ $t('ui.labels.geometry.width') }}<input type="number" v-model.number="label.widthMm" min="10" max="500" step="0.5"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.height') }}<input type="number" v-model.number="label.heightMm" min="10" max="500" step="0.5"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.columns') }}<input type="number" v-model.number="label.columns" min="1" max="12"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.offset') }}<input type="number" v-model.number="label.offset" min="0" max="500"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.margin_top') }}<input type="number" v-model.number="label.marginTopMm" min="0" max="50" step="0.5"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.margin_right') }}<input type="number" v-model.number="label.marginRightMm" min="0" max="50" step="0.5"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.margin_bottom') }}<input type="number" v-model.number="label.marginBottomMm" min="0" max="50" step="0.5"></label>
-            <label class="doc-field">{{ $t('ui.labels.geometry.margin_left') }}<input type="number" v-model.number="label.marginLeftMm" min="0" max="50" step="0.5"></label>
-          </div>
-          <div class="doc-inline">
-            <label><input type="checkbox" v-model="label.logo">{{ $t('ui.labels.field.logo') }}</label>
-            <label><input type="checkbox" v-model="label.qr">{{ $t('ui.labels.field.qr') }}</label>
-          </div>
+          <p class="doc-help">{{ currentFormat.detail }}</p>
+          <template v-if="custom">
+            <div class="doc-form-grid">
+              <label class="doc-field">{{ $t('ui.labels.geometry.width') }}<input type="number" v-model.number="label.widthMm" min="10" max="500" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.height') }}<input type="number" v-model.number="label.heightMm" min="10" max="500" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.columns') }}<input type="number" v-model.number="label.columns" min="1" max="12"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.margin_top') }}<input type="number" v-model.number="label.marginTopMm" min="0" max="50" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.margin_right') }}<input type="number" v-model.number="label.marginRightMm" min="0" max="50" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.margin_bottom') }}<input type="number" v-model.number="label.marginBottomMm" min="0" max="50" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.margin_left') }}<input type="number" v-model.number="label.marginLeftMm" min="0" max="50" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.page_width') }}<input type="number" v-model.number="label.pageWidthMm" min="20" max="1000" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.page_height') }}<input type="number" v-model.number="label.pageHeightMm" min="20" max="1000" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.gap_x') }}<input type="number" v-model.number="label.gapXmm" min="0" max="30" step="0.5"></label>
+              <label class="doc-field">{{ $t('ui.labels.geometry.gap_y') }}<input type="number" v-model.number="label.gapYmm" min="0" max="30" step="0.5"></label>
+            </div>
+          </template>
+          <label class="doc-field">{{ $t('ui.labels.geometry.offset') }}<input type="number" v-model.number="label.offset" min="0" max="500">
+            <small class="doc-help">{{ $t('ui.labels.geometry.offset_note') }}</small>
+          </label>
           <fieldset class="doc-field-options">
-            <legend>{{ $t('ui.labels.settings.elements_legend') }}</legend>
+            <legend>{{ $t('ui.labels.center.elements_legend') }}</legend>
             <label v-for="field in fieldOptions" :key="field.key">
               <input type="checkbox" v-model="label.fields" :value="field.key">{{ field.label }}
             </label>

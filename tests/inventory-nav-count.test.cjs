@@ -65,6 +65,8 @@ test('logout cancels count reads and stale responses cannot repopulate another s
   let resolve;
   stubFetch(c, () => new Promise(r => { resolve = r; }));
   const pending = app.maintainInventoryCount();
+  // The four-in-flight budget defers the dispatch one turn.
+  await new Promise((done) => setImmediate(done));
   app.clearInventoryState();
   resolve(json({ items: [], total: 999 }));
   await pending;
@@ -85,6 +87,9 @@ test('a user change hides the former total and rejects the former pending respon
   let resolve;
   stubFetch(c, () => new Promise(r => { resolve = r; }));
   const pending = app.maintainInventoryCount();
+  // The four-in-flight budget defers the dispatch one turn: land the request
+  // under the first identity before the session changes.
+  await new Promise((done) => setImmediate(done));
   const old = app.activeUserId;
   app.activeUserId = 'second-user';
   assert.notEqual(app.activeUserId, old);

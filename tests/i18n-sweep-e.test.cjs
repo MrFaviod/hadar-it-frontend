@@ -34,7 +34,7 @@ test('T3e the silence dialog renders its copy from the catalog', async () => {
   await withLocales(s, dialog.root, {
     es: (copy) => {
       assert.match(copy, /Silenciar avisos/, 'the Spanish title is unchanged');
-      assert.match(copy, /El silencio detiene las notificaciones externas/, 'the Spanish intro is unchanged');
+      assert.match(copy, /Pausa los avisos externos/, 'the Spanish intro is unchanged');
       assert.match(copy, /Duración/, 'the Spanish field label is unchanged');
     },
     en: (copy) => {
@@ -52,11 +52,9 @@ test('T3e the alert settings page renders its copy from the catalog', async () =
   await s.settle();
   await withLocales(s, settings.root, {
     es: (copy) => {
-      assert.match(copy, /Ventanas de mantenimiento y silencios/, 'the Spanish intro is unchanged');
       assert.match(copy, /Ventanas/, 'the Spanish tab is unchanged');
     },
     en: (copy) => {
-      assert.match(copy, /Maintenance windows and silences/, 'the English intro is shown');
       assert.doesNotMatch(copy, /Ventanas de mantenimiento|Silencios/, 'no Spanish copy leaks into English');
     }
   });
@@ -71,7 +69,7 @@ test('T3e the asset operations panel renders its copy from the catalog', async (
   await withLocales(s, movements.root, {
     es: (copy) => {
       assert.match(copy, /Operaciones del activo/, 'the Spanish heading is unchanged');
-      assert.match(copy, /Cada movimiento registra responsable/, 'the Spanish lead is unchanged');
+      assert.match(copy, /Registra responsable, fecha y motivo\./, 'the Spanish lead is unchanged');
     },
     en: (copy) => {
       assert.match(copy, /Asset operations/, 'the English heading is shown');

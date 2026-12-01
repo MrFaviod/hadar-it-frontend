@@ -47,32 +47,37 @@ test('the label settings section renders English and keeps the Spanish source', 
   const view = s.mount('LabelSettings', { app: s.app });
   await s.settle();
   const spanish = textOf(view.root);
-  assert.match(spanish, /Formatos y valores de etiquetas/, 'the Spanish heading is unchanged');
-  assert.match(spanish, /Guardar valores/, 'the Spanish action is unchanged');
+  assert.match(spanish, /Formatos de etiquetas/, 'the Spanish heading names the formats');
+  assert.match(spanish, /Guardar formatos/, 'the Spanish action saves the formats');
 
   await switchTo(s, 'en');
   const english = textOf(view.root);
-  assert.match(english, /Label formats and defaults/, 'the English heading is shown');
-  assert.match(english, /Save values/, 'the English action is shown');
-  assert.doesNotMatch(english, /Formatos y valores de etiquetas|Guardar valores/, 'no Spanish copy leaks into English');
+  assert.match(english, /Label formats/, 'the English heading is shown');
+  assert.match(english, /Save formats/, 'the English action is shown');
+  assert.doesNotMatch(english, /Formatos de etiquetas|Guardar formatos/, 'no Spanish copy leaks into English');
 
   await switchTo(s, 'es');
-  assert.match(textOf(view.root), /Formatos y valores de etiquetas/);
+  assert.match(textOf(view.root), /Formatos de etiquetas/);
   assert.deepEqual(s.errors, []);
   view.unmount();
 });
 
 test('the QR settings section renders English and keeps the Spanish source', async () => {
   const s = setup();
+  // The settings section only offers its form once the current value loaded;
+  // the harness server answers 404, so this test seeds a successful read.
+  s.app.phase9.settings.baseUrl = '';
+  s.app.phase9.settings.loaded = true;
+  s.app.phase9LoadSettings = async () => true;
   const view = s.mount('QrSettings', { app: s.app });
   await s.settle();
-  assert.match(textOf(view.root), /URL base y códigos QR/, 'the Spanish heading is unchanged');
-  assert.match(textOf(view.root), /Guardar URL base/);
+  assert.match(textOf(view.root), /Códigos QR/, 'the Spanish heading names the codes');
+  assert.match(textOf(view.root), /Guardar dirección/);
 
   await switchTo(s, 'en');
   const english = textOf(view.root);
-  assert.match(english, /Base URL and QR codes/, 'the English heading is shown');
-  assert.match(english, /Save base URL/);
+  assert.match(english, /QR codes/, 'the English heading is shown');
+  assert.match(english, /Save address/);
   assert.doesNotMatch(english, /códigos QR|Guardar/, 'no Spanish copy leaks into English');
   assert.deepEqual(s.errors, []);
   view.unmount();

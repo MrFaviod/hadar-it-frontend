@@ -353,7 +353,11 @@
 
 .tx-foot__actions .btn:disabled {
   box-shadow: none;
-  opacity: 0.5;
+  opacity: 1;
+  background: var(--bg);
+  border-color: var(--border);
+  color: var(--muted);
+  cursor: not-allowed;
 }
 
 /* Origen ---------------------------------------------------------------- */
@@ -582,7 +586,7 @@
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--ink-900) 6%, var(--paper));
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
@@ -1755,6 +1759,14 @@ label.tx-rule {
   letter-spacing: -0.01em;
 }
 
+/* Las dos píldoras de un perfil se mueven juntas: si no caben junto al
+ * nombre, bajan enteras en vez de dejar una sola palabra suelta. */
+.tx-profile__tags {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
 .tx-profile__body p {
   margin: 0;
   color: var(--muted);
@@ -1764,7 +1776,7 @@ label.tx-rule {
 
 .tx-profile__meta {
   color: var(--muted);
-  font-size: 10px;
+  font-size: 11.5px;
 }
 
 .tx-profile__actions {
@@ -2744,8 +2756,9 @@ label.tx-rule {
 }
 
 @media (max-width: 620px) {
-  .tx-step__text {
-    display: none;
+  .tx-step__text strong {
+    font-size: 9.5px;
+    line-height: 1.2;
   }
 
   .tx-step__btn {
@@ -2781,4 +2794,48 @@ label.tx-rule {
 
 .tx-summary-list dd.mono {
   font-variant-numeric: tabular-nums;
+}
+
+/* Un identificador («Dirección IP») no se parte por la mitad en el resumen. */
+.tx-nowrap {
+  white-space: nowrap;
+}
+
+/* En móvil la acción del asistente vive al pie de la pantalla: el paso 1 no
+ * puede terminar por debajo del pliegue sin que se vea cómo continuar. */
+@media (max-width: 620px) {
+  .tx-page .tx-foot {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    z-index: 45;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--paper);
+    box-shadow: var(--shadow-md);
+  }
+
+  .tx-page .tx-foot__note {
+    display: none;
+  }
+
+  .tx-page .tx-foot__actions {
+    width: 100%;
+  }
+
+  .tx-page .tx-foot__actions .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
+  .tx-page .tx-main {
+    padding-bottom: 92px;
+  }
+}
+
+.config-note__title {
+  display: block;
+  margin-bottom: 4px;
 }

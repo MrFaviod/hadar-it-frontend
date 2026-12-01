@@ -43,7 +43,7 @@ function load() {
     }
   });
   context.window = context;
-  context.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+  context.localStorage = { getItem: (key) => (key === 'itsm.locale' ? 'es' : null), setItem() {}, removeItem() {} };
   // The appearance modules route their messages through the shipped i18n runtime,
   // so the harness boots it with the real catalogs and Spanish remains the source.
   context.__ITSM_I18N_CATALOGS__ = {

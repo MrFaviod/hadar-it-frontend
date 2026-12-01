@@ -678,7 +678,6 @@
           <div>
             <p class="eyebrow">{{ $t('ui.translations.eyebrow') }}</p>
             <h2 id="translations-title">{{ $t('ui.translations.title') }}</h2>
-            <p>{{ $t('ui.translations.lead') }}</p>
           </div>
           <span class="config-badge"><app-icon name="layers"></app-icon> {{ $t('ui.translations.badge') }}</span>
         </header>

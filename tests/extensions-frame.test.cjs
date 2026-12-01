@@ -213,9 +213,9 @@ test('loadSources revalidates the same-origin digest URL before fetching', async
   assert.equal(fetched[1].init.credentials, 'same-origin');
   assert.equal(fetched[1].init.redirect, 'error');
 
-  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://evil.example/api/v1/extensions/license/frontend.js?digest=' + approved, extensionId: 'license', digest: approved }), /misma origen|same-origin/i);
-  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://itsm.example/api/v1/extensions/license/frontend.js?digest=short', extensionId: 'license', digest: approved }), /digest|firma/i);
-  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://itsm.example/api/v1/assets/frontend.js?digest=' + approved, extensionId: 'license', digest: approved }), /ruta|path/i);
+  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://evil.example/api/v1/extensions/license/frontend.js?digest=' + approved, extensionId: 'license', digest: approved }), /no se puede cargar/i);
+  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://itsm.example/api/v1/extensions/license/frontend.js?digest=short', extensionId: 'license', digest: approved }), /no coincide con la aprobada|no se puede verificar/i);
+  await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://itsm.example/api/v1/assets/frontend.js?digest=' + approved, extensionId: 'license', digest: approved }), /no corresponde/);
   await assert.rejects(() => sandbox.window.ExtensionFrame.loadSources({ frontendUrl: 'https://itsm.example/api/v1/extensions/other/frontend.js?digest=' + approved, extensionId: 'license', digest: approved }), /extensión|extension/i);
 });
 
@@ -303,7 +303,7 @@ test('R3-F8: the frontend URL validator binds the path and digest to this extens
   );
   assert.throws(
     () => sandbox.window.ExtensionFrame.validatedFrontendUrl(good, { id: 'license', digest: digest('d') }),
-    /digest|firma/i,
+    /no coincide con la aprobada|no se puede verificar/i,
     'the digest must match the one the item declares'
   );
   assert.throws(() => sandbox.window.ExtensionFrame.validatedFrontendUrl(good), /extensión|extension/i, 'an unbound call is refused');

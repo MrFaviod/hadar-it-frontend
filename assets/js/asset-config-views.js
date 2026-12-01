@@ -27,14 +27,78 @@
         return this.real ? this.app.inventoryCanConfigure('fields') : !!(typeof this.app.can === 'function' && this.app.can('assets.edit'));
       }
     },
+    methods: {
+      /* Server field labels keep the seeded wording; the ones the demo seeds
+       * from English inventory vocabulary get a clear Spanish/English name. */
+      fieldLabel(field) {
+        if (this.app && typeof this.app.inventoryFieldLabel === 'function') {
+          return this.app.inventoryFieldLabel(field);
+        }
+        return (field && field.label) || '';
+      },
+      /* A format example prevents the wrong value in fields where the type
+       * alone does not say what to write. */
+      fieldHint(field) {
+        const keys = {
+          cpu: 'ui.asset.schema.library.cpu.hint',
+          storage: 'ui.asset.schema.library.storage.hint',
+          rack: 'ui.asset.schema.library.rack.hint',
+          resolution: 'ui.asset.schema.library.resolution.hint',
+          fovAngle: 'ui.asset.schema.library.fov_hint',
+          upsCapacity: 'ui.asset.schema.library.ups_capacity.hint',
+          batteryLife: 'ui.asset.schema.library.battery_life.hint',
+          vmDisk: 'ui.asset.schema.library.vm_disk.hint',
+          containerImage: 'ui.asset.schema.library.container_image.hint',
+          containerPorts: 'ui.asset.schema.library.container_ports.hint',
+          mac: 'ui.catalog.fields.hint_mac',
+          os: 'ui.catalog.fields.hint_os',
+          firmware: 'ui.catalog.fields.hint_firmware',
+          ram: 'ui.catalog.fields.hint_ram',
+          vmRam: 'ui.catalog.fields.hint_vm_ram',
+          vmHost: 'ui.catalog.fields.hint_vm_host',
+          containerHost: 'ui.catalog.fields.hint_container_host',
+          ports: 'ui.catalog.fields.hint_ports',
+          vmCpu: 'ui.catalog.fields.hint_vcpu'
+        };
+        return keys[field && field.key] ? t(keys[field.key]) : '';
+      },
+      /* Deactivating a field that forms still request changes those forms; the
+       * count is the one fact that makes that consequence visible. */
+      toggle(field) {
+        if (!field) return;
+        if (field.active !== false && this.app.assetFieldUsage(field) > 0 && typeof window.confirm === 'function') {
+          const count = this.app.assetFieldUsage(field);
+          const message = t('ui.catalog.fields.deactivate_confirm', { label: this.fieldLabel(field), count: count });
+          if (!window.confirm(message)) return;
+        }
+        this.app.setAssetFieldActive(field, field.active === false);
+      },
+      /* Text fields whose value has a shape worth naming next to the type.
+       * A MAC address needs no label: the hint already shows the shape, and
+       * "MAC" is the only sigla in a column of plain words. */
+      fieldFormat(field) {
+        const formats = {
+          resolution: 'ui.catalog.fields.format_resolution',
+          firmware: 'ui.catalog.fields.format_version',
+          containerPorts: 'ui.catalog.fields.format_ports',
+          os: 'ui.catalog.fields.format_os',
+          rack: 'ui.catalog.fields.format_rack'
+        };
+        return formats[field && field.key] ? t(formats[field.key]) : '';
+      },
+      /* The seed uses "u" as the unit of countable hardware; show a word. */
+      fieldUnit(field) {
+        if (!field || !field.unit) return '';
+        return field.unit === 'u' ? t('ui.catalog.fields.unit_units') : field.unit;
+      }
+    },
     template: `
       <section class="config-section" data-od-id="config-asset-fields">
         <div class="config-section__head">
           <div>
             <span class="eyebrow">{{ $t('ui.catalog.fields.eyebrow') }}</span>
             <h2>{{ $t('ui.catalog.fields.title') }}</h2>
-            <p v-if="real">{{ $t('ui.catalog.fields.lead_server') }}</p>
-            <p v-else>{{ $t('ui.catalog.fields.lead_local') }}</p>
+            <p v-if="!real">{{ $t('ui.catalog.fields.lead_local') }}</p>
           </div>
           <button v-if="canEdit" type="button" class="btn btn--primary btn--small" data-od-id="create-asset-field" @click="app.openAssetField()">
             <app-icon name="plus" />
@@ -47,26 +111,29 @@
         <div class="asset-row-list">
           <article v-for="field in fields" :key="field.key" class="asset-field-row" :data-od-id="'asset-field-' + field.key">
             <div class="asset-field-row__main">
-              <strong>{{ field.label }}</strong>
-              <span class="mono asset-field-row__key">{{ field.key }}</span>
+              <strong>{{ fieldLabel(field) }}</strong>
+              <span v-if="fieldHint(field)" class="asset-field-row__hint">{{ fieldHint(field) }}</span>
             </div>
-            <span v-if="field.active === false" class="chip chip--muted">{{ $t('ui.catalog.fields.inactive') }}</span>
-            <span v-if="field.required" class="chip chip--outline">{{ $t('ui.catalog.fields.required') }}</span>
-            <span class="chip chip--muted">{{ app.assetFieldTypeLabel(field.type) }}</span>
-            <span class="asset-field-row__meta">{{ $t('ui.catalog.fields.forms', { count: app.assetFieldUsage(field) }) }}</span>
-            <span v-if="field.unit" class="asset-field-row__meta mono">{{ field.unit }}</span>
+            <div class="asset-field-row__meta-group">
+              <span v-if="field.active === false" class="chip chip--muted">{{ $t('ui.catalog.fields.inactive') }}</span>
+              <span v-if="field.required" class="chip chip--outline">{{ $t('ui.catalog.fields.required') }}</span>
+              <span v-if="!fieldFormat(field) && field.type !== 'text'" class="chip chip--muted">{{ app.assetFieldTypeLabel(field.type) }}</span>
+              <span v-if="fieldFormat(field)" class="chip chip--outline" :title="$t('ui.catalog.fields.format_hint')">{{ fieldFormat(field) }}</span>
+              <span class="asset-field-row__meta">{{ $t('ui.catalog.fields.forms', { count: app.assetFieldUsage(field) }) }}</span>
+              <span v-if="field.unit" class="asset-field-row__meta mono">{{ fieldUnit(field) }}</span>
+            </div>
             <div class="row-actions">
-              <button v-if="canEdit" type="button" class="icon-button" :aria-label="$t('ui.catalog.fields.edit', { label: field.label })" @click="app.openAssetField(field)">
+              <button v-if="canEdit" type="button" class="icon-button" :aria-label="$t('ui.catalog.fields.edit', { label: fieldLabel(field) })" @click="app.openAssetField(field)">
                 <app-icon name="pencil" />
               </button>
               <button
                 v-if="real && canEdit"
                 type="button"
-                class="text-button"
-                :aria-label="$t(field.active === false ? 'ui.catalog.fields.activate' : 'ui.catalog.fields.deactivate', { label: field.label })"
-                @click="app.setAssetFieldActive(field, field.active === false)"
+                class="text-button asset-field-row__toggle"
+                :aria-label="$t(field.active === false ? 'ui.catalog.fields.activate' : 'ui.catalog.fields.deactivate', { label: fieldLabel(field) })"
+                @click="toggle(field)"
               >{{ field.active === false ? $t('ui.catalog.fields.activate_button') : $t('ui.catalog.fields.deactivate_button') }}</button>
-              <button v-if="!real && canEdit" type="button" class="icon-button icon-button--danger" :aria-label="$t('ui.catalog.fields.delete', { label: field.label })" @click="app.requestDeleteAssetField(field)">
+              <button v-if="!real && canEdit" type="button" class="icon-button icon-button--danger" :aria-label="$t('ui.catalog.fields.delete', { label: fieldLabel(field) })" @click="app.requestDeleteAssetField(field)">
                 <app-icon name="trash" />
               </button>
             </div>
@@ -150,7 +217,7 @@
               <app-icon :name="category.icon" />
               <span class="form-category__copy">
                 <strong>{{ category.label }}</strong>
-                <span class="mono">{{ formFor(category.id).prefix }} · {{ $t('ui.catalog.forms.tech_count', { count: countTech(category.id) }) }}</span>
+                <span class="mono">{{ formFor(category.id).prefix }}<template v-if="countTech(category.id)"> · {{ $t('ui.catalog.forms.tech_count', { count: countTech(category.id) }) }}</template></span>
               </span>
               <app-icon name="chevron-right" />
             </button>
@@ -204,8 +271,8 @@
                 <span>{{ $t('ui.catalog.forms.column_location') }}</span>
               </div>
               <div v-for="field in commonFields" :key="field.key" class="bucket-row">
-                <span class="bucket-row__label">{{ field.label }}</span>
-                <div class="bucket-control" role="group" :aria-label="$t('ui.catalog.forms.bucket_aria', { label: field.label })">
+                <span class="bucket-row__label">{{ app.inventoryFieldLabel(field) }}</span>
+                <div class="bucket-control" role="group" :aria-label="$t('ui.catalog.forms.bucket_aria', { label: app.inventoryFieldLabel(field) })">
                   <button
                     v-for="bucket in buckets"
                     :key="bucket.id"
@@ -232,7 +299,7 @@
                 @click="app.toggleFormTech(field.key)"
               >
                 <app-icon :name="draft.form.tech.indexOf(field.key) !== -1 ? 'check' : 'plus'" />
-                <span>{{ field.label }}</span>
+                <span>{{ app.inventoryFieldLabel(field) }}</span>
               </button>
             </div>
 
@@ -287,9 +354,10 @@
               <strong>{{ status.label }}</strong>
               <span class="mono asset-status-row__tone">{{ app.assetToneLabel(status.tone) }}</span>
             </div>
-            <span v-if="status.active === false" class="chip chip--muted">{{ $t('ui.catalog.statuses.inactive') }}</span>
+            <span v-if="status.active !== false" class="chip chip--outline">{{ $t('ui.catalog.statuses.active') }}</span>
+            <span v-else class="chip chip--muted">{{ $t('ui.catalog.statuses.inactive') }}</span>
             <span v-if="status.final" class="chip chip--outline">{{ $t('ui.catalog.statuses.final') }}</span>
-            <span class="asset-field-row__meta">{{ app.assetStatusUsage(status) }}</span>
+            <span v-if="!app.inventoryServerMode()" class="asset-field-row__meta">{{ app.assetStatusUsage(status) }}</span>
             <div class="row-actions">
               <button v-if="canEdit" type="button" class="icon-button" :aria-label="$t('ui.catalog.statuses.edit', { label: status.label })" @click="app.openAssetStatusDialog(status)">
                 <app-icon name="pencil" />
@@ -366,8 +434,7 @@
         <div class="identity-preview">
           <div class="identity-preview__cell">
             <span class="eyebrow">{{ real ? $t('ui.catalog.identity.permanent_id') : $t('ui.catalog.identity.next_id') }}</span>
-            <strong class="mono">{{ real ? $t('ui.catalog.identity.server_uuid') : permanentPreview }}</strong>
-            <span class="identity-preview__hint">{{ real ? $t('ui.catalog.identity.permanent_hint') : $t('ui.catalog.identity.sequential_hint') }}</span>
+            <strong :class="{ mono: !real }">{{ real ? $t('ui.catalog.identity.permanent_value') : permanentPreview }}</strong>
           </div>
           <div class="identity-preview__cell">
             <span class="eyebrow">{{ $t('ui.catalog.identity.quick_example') }}</span>
@@ -440,7 +507,6 @@
 
         <template v-if="real">
           <h3 class="identity-subhead">{{ $t('ui.catalog.identity.transitions') }}</h3>
-          <p class="identity-lead">{{ $t('ui.catalog.identity.transitions_lead') }}</p>
           <div v-if="app.inventoryTransitionRows().length" class="transition-rows">
             <div v-for="(row, index) in app.inventoryTransitionRows()" :key="index" class="transition-row">
               <span class="input-shell">
@@ -461,24 +527,10 @@
               </button>
             </div>
           </div>
-          <p v-else class="config-note">{{ $t('ui.catalog.identity.transitions_empty') }}</p>
           <div class="form-editor__actions">
             <button type="button" class="btn btn--ghost btn--small" @click="app.addInventoryTransition()">{{ $t('ui.catalog.identity.transition_add') }}</button>
             <button type="button" class="btn btn--secondary btn--small" @click="app.saveInventoryTransitionsDraft()">{{ $t('ui.catalog.identity.transitions_save') }}</button>
           </div>
-
-          <h3 class="identity-subhead">{{ $t('ui.catalog.identity.environment') }}</h3>
-          <p class="identity-lead">{{ $t('ui.catalog.identity.environment_lead') }}</p>
-          <dl class="identity-policy">
-            <div>
-              <dt>{{ $t('ui.catalog.identity.environment_value') }}</dt>
-              <dd class="mono">{{ app.inventoryEnvironmentLabel() }}</dd>
-            </div>
-            <div>
-              <dt>{{ $t('ui.catalog.identity.purge') }}</dt>
-              <dd>{{ purge ? $t('ui.catalog.identity.purge_policy', { permission: purge.permission, archived: purge.archivedRequired ? $t('ui.catalog.identity.purge_archived') : $t('ui.catalog.identity.purge_not_archived'), typed: purge.typedIdRequired ? $t('ui.catalog.identity.purge_typed') : '', reason: purge.reasonRequired ? $t('ui.catalog.identity.purge_reason') : '' }) : $t('ui.catalog.identity.purge_unknown') }}</dd>
-            </div>
-          </dl>
         </template>
 
         <template v-else>

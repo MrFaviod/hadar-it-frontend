@@ -107,9 +107,26 @@
     return LABEL_FIELDS.find(function (field) { return field.key === key; }) || { key: text(key), label: text(key) };
   }
 
+  /* `fields` is the single source of truth for what a label prints. The
+   * `logo`/`qr` booleans are older wire flags kept for the server, so they are
+   * derived from the list instead of becoming a second, contradicting control. */
+  const BASE_FIELDS = ['logo', 'name', 'id', 'code', 'qr'];
+
+  function legacyFields(raw) {
+    return BASE_FIELDS.filter(function (key) {
+      if (key === 'logo') return raw.logo !== false;
+      if (key === 'qr') return raw.qr !== false;
+      return key === 'name' || key === 'code';
+    });
+  }
+
   function defaultLabelOptions(source) {
     const raw = source && typeof source === 'object' ? source : {};
     const format = formatOf(raw.formatId);
+    const fields = (Array.isArray(raw.fields) ? raw.fields.map(text) : legacyFields(raw))
+      .filter(function (key) {
+        return LABEL_FIELDS.some(function (field) { return field.key === key; });
+      });
     return {
       formatId: format.id,
       widthMm: number(raw.widthMm, format.widthMm),
@@ -125,13 +142,9 @@
       columns: Math.max(1, Math.trunc(number(raw.columns, format.columns))),
       rows: Math.max(1, Math.trunc(number(raw.rows, format.rows))),
       offset: Math.max(0, Math.trunc(number(raw.offset, format.offset))),
-      fields: Array.isArray(raw.fields)
-        ? raw.fields.map(text).filter(function (key) {
-          return LABEL_FIELDS.some(function (field) { return field.key === key; });
-        })
-        : ['logo', 'name', 'code', 'qr'],
-      logo: raw.logo !== false,
-      qr: raw.qr !== false
+      fields: fields,
+      logo: fields.indexOf('logo') !== -1,
+      qr: fields.indexOf('qr') !== -1
     };
   }
 
@@ -178,8 +191,20 @@
     return Math.max(1, opts.columns * opts.rows);
   }
 
+  /* The server leaves `offset` empty cells on the first sheet and fills the
+   * rest from the first cell, so the sheets needed are ceil((count + offset) / capacity). */
   function estimatedPages(count, options) {
-    return Math.ceil(Math.max(0, Number(count) || 0) / perPage(options));
+    const opts = defaultLabelOptions(options);
+    const total = Math.max(0, Number(count) || 0);
+    if (!total) return 0;
+    return Math.ceil((total + opts.offset) / perPage(opts));
+  }
+
+  /* The server preview is the authority on pagination: count the sheets it
+   * actually returned before falling back to the estimated count. */
+  function previewPageCount(html) {
+    const match = typeof html === 'string' ? html.match(/class="label-page"/g) : null;
+    return match ? match.length : 0;
   }
 
   window.AssetLabelEngine = {
@@ -196,6 +221,7 @@
     assetUrl: assetUrl,
     publicUrl: publicUrl,
     perPage: perPage,
-    estimatedPages: estimatedPages
+    estimatedPages: estimatedPages,
+    previewPageCount: previewPageCount
   };
 })();

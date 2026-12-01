@@ -500,7 +500,7 @@
   }
 
   .location-row__count {
-    display: none;
+    display: inline;
   }
 
   .integration-card__head {
@@ -572,7 +572,23 @@
 
 @media (max-width: 480px) {
   .app-shell--drawer .sidebar {
-    width: min(320px, calc(100vw - 16px));
+    /* A pantalla completa el cajón no deja ver controles recortados del panel
+       detrás del scrim; en anchos mayores conserva su columna. */
+    width: 100vw;
+    max-width: 100vw;
+  }
+  .sidebar__scroll,
+  .sidebar__nav,
+  .sidebar select,
+  .sidebar .select-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .sidebar__nav a,
+  .sidebar .select-field select {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .page-head__meta {
@@ -781,6 +797,15 @@
   .text-button {
     justify-content: center;
   }
+
+  .mon-tab,
+  .mon-toggle-group .mon-toggle,
+  .mon-switch,
+  .appearance .field input:not([type="checkbox"]):not([type="radio"]),
+  .appearance .field select {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 /* A page title has one visual role across operational route families. */
@@ -800,5 +825,29 @@
 @media (max-width: 640px) {
   .editor-ident {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Compact operational controls grow to a 40 px hit area on phones; the desktop
+ * drawing (switch dot, pill shape) stays as it is. */
+@media (max-width: 768px) {
+  .btn--small,
+  .mon-tab,
+  .mon-switch,
+  .mon-toggle-group .mon-toggle,
+  .mon-toggle-group .mon-toggle--day {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .mon-switch,
+  .mon-toggle-group .mon-toggle {
+    justify-content: center;
+  }
+
+  .appearance .field input:not([type="checkbox"]):not([type="radio"]),
+  .appearance .field select {
+    min-width: 40px;
+    min-height: 40px;
   }
 }

@@ -259,10 +259,10 @@ test('derived rows and escalation plans keep live labels across a locale switch'
   I18n.setLocale('es');
   const row = engine.deviceRow(state, assets[0], [], Date.parse(alert.detectedAt));
   const plan = engine.escalationPlan(state, alert, assets, Date.parse(alert.detectedAt));
-  assert.equal(row.statusMeta.label, 'Sin supervisión');
+  assert.equal(row.statusMeta.label, 'Sin comprobación');
 
   I18n.setLocale('en');
-  assert.equal(row.statusMeta.label, 'Unmonitored', 'a derived device row is not frozen in Spanish');
+  assert.equal(row.statusMeta.label, 'No check', 'a derived device row is not frozen in Spanish');
   assert.equal(row.statusMeta.hint, 'The device has no configured checks.');
   assert.equal(plan.items[0].channels[0].label, 'SMTP email', 'an escalation plan label is live');
 });
@@ -272,15 +272,15 @@ test('monitoring messages select the plural form of the active locale', async ()
 
   I18n.setLocale('es');
   assert.equal(I18n.t('ui.monitoring.notice.recovered_body', { count: 1 }),
-    'Se recuperó 1 alerta. La resolución sigue pendiente de confirmación.');
+    'Se recuperó 1 alerta; falta confirmar su resolución.');
   assert.equal(I18n.t('ui.monitoring.notice.recovered_body', { count: 3 }),
-    'Se recuperaron 3 alertas. La resolución sigue pendiente de confirmación.');
+    'Se recuperaron 3 alertas; falta confirmar su resolución.');
   assert.equal(I18n.t('ui.monitoring.log.silenced', { hours: 4, actor: 'NOC' }), 'Silenciada 4 h por NOC.');
 
   I18n.setLocale('en');
   assert.equal(I18n.t('ui.monitoring.notice.recovered_body', { count: 1 }),
-    '1 alert was recovered. Resolution still needs confirmation.');
+    '1 alert recovered; its resolution still needs confirmation.');
   assert.equal(I18n.t('ui.monitoring.notice.recovered_body', { count: 3 }),
-    '3 alerts were recovered. Resolution still needs confirmation.');
+    '3 alerts recovered; their resolution still needs confirmation.');
   assert.equal(I18n.t('ui.monitoring.log.silenced', { hours: 4, actor: 'NOC' }), 'Silenced for 4 h by NOC.');
 });

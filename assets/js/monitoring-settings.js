@@ -7,6 +7,14 @@
   // Category labels are owned by the server inventory catalog; this helper is
   // only the bounded fallback for an id the catalog does not translate, so no
   // name is guessed for a category the server does know.
+  // Untouched seeded category names that ship in English; a renamed category
+  // keeps the team's own words.
+  const CATEGORY_NAME_KEYS = {
+    notebooks: 'ui.monitoring.category.notebooks',
+    routers: 'ui.monitoring.category.routers',
+    switches: 'ui.monitoring.category.switches'
+  };
+
   function categoryLabel(id) {
     const parts = String(id || '').split(/[-_\s]+/).filter(Boolean);
     if (!parts.length) return '';
@@ -37,6 +45,25 @@
     return app.loadInventoryCatalog();
   }
 
+  // A picker over the loaded directory: the operator narrows by name or code
+  // instead of pasting an identifier.
+  function matchAssets(list, query) {
+    const needle = String(query || '').trim().toLowerCase();
+    if (!needle) return list;
+    return list.filter((asset) => String(asset.label || '').toLowerCase().includes(needle));
+  }
+
+  // The directory names an asset "VM documentos · DEMO" and its code is
+  // "OFI-VM-17": both are the asset's own data and both are shown. Cutting the
+  // site token or replacing it with a code from another site made this list the
+  // only place where the same asset had a different name.
+  function assetOption(asset) {
+    const name = String((asset && (asset.name || asset.id)) || '');
+    const code = String((asset && (asset.quickCode || asset.id)) || '');
+    if (code && name && code !== name && !name.endsWith(' · ' + code)) return name + ' · ' + code;
+    return name || code;
+  }
+
   function tr(key, params) {
     const runtime = typeof window !== 'undefined' ? window.ItsmI18n : null;
     return runtime ? runtime.t(key, params) : '';
@@ -55,6 +82,9 @@
     disk: 'ui.monitoring.metric.disk',
     temperature: 'ui.monitoring.metric.temperature'
   };
+  // A threshold without its unit is a number nobody can check. The unit lives
+  // next to the metric it belongs to, never as a separate legend.
+  const METRIC_UNITS = { latency: 'ms', cpu: '%', memory: '%', disk: '%', temperature: '°C' };
   const PROFILE_KEYS = ['enabled', 'checkType', 'intervalSeconds', 'metrics', 'thresholds', 'minimumDurationSeconds', 'exporterId', 'snmpModule', 'snmpAuthRef'];
 
   function text(value) {
@@ -65,6 +95,73 @@
     if (value === '' || value === null || value === undefined) return null;
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  // Intervals and waits read as human durations; the stored number stays in
+  // seconds, but the operator never types or reads a bare "300".
+  function durationText(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value <= 0) return tr('ui.monitoring.duration.no_wait');
+    if (value % 3600 === 0) return tr('ui.monitoring.duration.hours', { count: value / 3600 });
+    if (value % 60 === 0) return tr('ui.monitoring.duration.minutes', { count: value / 60 });
+    return tr('ui.monitoring.duration.seconds', { count: value });
+  }
+
+  function browserTimezone() {
+    try {
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      return zone || 'Europe/Madrid';
+    } catch (error) {
+      return 'Europe/Madrid';
+    }
+  }
+
+  function timezoneChoices(current) {
+    let zones = [];
+    try {
+      zones = typeof Intl.supportedValuesOf === 'function' ? Intl.supportedValuesOf('timeZone') : [];
+    } catch (error) {
+      zones = [];
+    }
+    if (!zones.length) zones = [browserTimezone()];
+    if (current && zones.indexOf(current) === -1) zones = [current].concat(zones);
+    return zones;
+  }
+
+  // The zone keeps its IANA id as the value; the label reads as a city and a UTC
+  // offset. IANA ids are ASCII ("Asuncion"), so the Spanish names that carry an
+  // accent are written here instead of shipping "Asuncion" to the reader.
+  const CITY_LABELS = {
+    Asuncion: 'Asunción',
+    Bogota: 'Bogotá',
+    Panama: 'Panamá',
+    'Mexico City': 'Ciudad de México'
+  };
+  function zoneOption(zone) {
+    const rawCity = String(zone).split('/').pop().replace(/_/g, ' ');
+    const city = CITY_LABELS[rawCity] || rawCity;
+    let offset = '';
+    try {
+      const part = new Intl.DateTimeFormat('en', { timeZone: zone, timeZoneName: 'shortOffset' })
+        .formatToParts(new Date()).find((item) => item.type === 'timeZoneName');
+      offset = part ? part.value.replace(/^GMT/, '') : '';
+    } catch (error) {
+      offset = '';
+    }
+    if (!offset) return { id: zone, label: city };
+    return { id: zone, label: city + ' (UTC' + offset.replace('-', '−') + ')' };
+  }
+
+  // A native time input follows the browser locale and prints "10:00 PM" in an
+  // English browser; the shift list keeps every label in 24-hour form.
+  function timeChoices(current) {
+    const slots = [];
+    for (let hour = 0; hour < 24; hour += 1) {
+      slots.push(String(hour).padStart(2, '0') + ':00');
+      slots.push(String(hour).padStart(2, '0') + ':30');
+    }
+    const value = text(current);
+    return value && slots.indexOf(value) === -1 ? [value].concat(slots) : slots;
   }
 
   function idsFromText(value) {
@@ -107,7 +204,7 @@
       daysOfWeek: window && window.daysOfWeek && window.daysOfWeek.length ? window.daysOfWeek.slice() : [0, 1, 2, 3, 4],
       startTime: window ? window.startTime || '22:00' : '22:00',
       endTime: window ? window.endTime || '23:00' : '23:00',
-      timezone: window ? window.timezone || 'Europe/Madrid' : 'Europe/Madrid',
+      timezone: window ? window.timezone || browserTimezone() : browserTimezone(),
       enabled: window ? window.enabled !== false : true
     };
   }
@@ -122,7 +219,7 @@
       channelIds: rule ? (rule.channelIds || []).slice() : [],
       escalationRecipientIds: rule ? (rule.escalationRecipientIds || []).join(', ') : '',
       scheduleEnabled: !!(rule && rule.schedule),
-      timezone: rule && rule.schedule ? rule.schedule.timezone || 'Europe/Madrid' : 'Europe/Madrid',
+      timezone: rule && rule.schedule ? rule.schedule.timezone || browserTimezone() : browserTimezone(),
       start: rule && rule.schedule ? rule.schedule.start || '22:00' : '22:00',
       end: rule && rule.schedule ? rule.schedule.end || '06:00' : '06:00',
       acknowledgeAfterSeconds: rule ? rule.acknowledgeAfterSeconds : 900,
@@ -135,7 +232,7 @@
   function channelForm(channel) {
     return {
       id: channel ? channel.id : '',
-      kind: channel ? channel.kind : 'internal',
+      kind: channel ? channel.kind : '',
       name: channel ? channel.name || '' : '',
       enabled: channel ? channel.enabled !== false : true,
       secretRef: channel ? channel.secretRef || '' : '',
@@ -163,6 +260,7 @@
         profile: profileForm(null),
         selectedCategory: '',
         override: assetForm(),
+        overrideQuery: '',
         exporter: { name: '', kind: 'blackbox', module: 'icmp', address: '', enabled: true },
         busy: false,
         error: '',
@@ -181,8 +279,10 @@
       metrics() { return metricOptions(this.presets); },
       checkTypes() {
         const presets = this.presets.checkTypes;
+        // A preset's own label can be the driver's English name; the Spanish
+        // catalog names what is checked, so it wins and the preset is fallback.
         return presets && presets.length
-          ? presets
+          ? presets.map((check) => ({ ...check, label: Mapping.checkMeta(check.id).label || check.label }))
           : ['icmp', 'http', 'tcp', 'dns', 'snmp', 'node', 'windows'].map((id) => ({ id, label: Mapping.checkMeta(id).label }));
       },
       intervals() {
@@ -205,8 +305,44 @@
       assets() {
         return this.app.monitoringAssets.map((asset) => ({
           id: asset.id,
-          label: tr('ui.monitoring.settings.asset_option', { name: asset.name || asset.id, code: asset.quickCode || asset.id })
+          label: assetOption(asset)
         }));
+      },
+      filteredAssets() { return matchAssets(this.assets, this.overrideQuery); },
+      intervalChoices() {
+        const values = (this.intervals || []).slice();
+        const current = Number(this.profile.intervalSeconds);
+        if (Number.isFinite(current) && current > 0 && values.indexOf(current) === -1) values.push(current);
+        return values.sort((left, right) => left - right);
+      },
+      thresholdRows() {
+        return this.metrics.filter((metric) => this.profile.metrics.indexOf(metric.id) !== -1);
+      },
+      // Aviso y crítica con el mismo número son dos columnas que no comparan
+      // nada: se dice en una frase en vez de dejar creer que hay dos niveles.
+      equalThresholds() {
+        return this.thresholdRows.filter((metric) => {
+          const row = this.profile.thresholds[metric.id] || {};
+          return row.warning !== undefined && row.critical !== undefined && Number(row.warning) === Number(row.critical);
+        }).map((metric) => this.metricName(metric.id));
+      },
+      // With the check off, the type, interval, metrics and thresholds below
+      // describe nothing: they stay visible as saved values but cannot be
+      // edited until the check is turned on.
+      profileFieldsLocked() {
+        return !this.canProfiles || !this.profile.enabled;
+      },
+      needsExporter() {
+        return (this.profile.metrics || []).some((id) => id !== 'latency');
+      },
+      // A profile without its own exporter uses the installation's metrics
+      // source. Saying "Sin origen" hid that Prometheus was already feeding
+      // values, so the field looked like a gap that did not exist.
+      hasGlobalOrigin() {
+        return !!(this.config && this.config.prometheus && this.config.prometheus.configured);
+      },
+      exporterChoices() {
+        return (this.exporters || []).map((exporter) => ({ id: exporter.id, label: exporter.name || exporter.id }));
       },
       tabs() {
         return [
@@ -219,7 +355,11 @@
     watch: {
       profiles: {
         handler() {
-          if (!this.selectedCategory && this.profiles.length) this.selectProfile(this.profiles[0].category);
+          // Se abre en un perfil que comprueba algo: uno inactivo deja casi todo
+          // el formulario bloqueado y parece roto.
+          if (!this.selectedCategory && this.profiles.length) {
+            this.selectProfile(this.initialProfile().category);
+          }
         }
       }
     },
@@ -230,12 +370,36 @@
         if (catalog) tasks.push(catalog);
         await Promise.all(tasks);
       }
-      if (this.profiles.length && !this.selectedCategory) this.selectProfile(this.profiles[0].category);
+      if (this.profiles.length && !this.selectedCategory) {
+        this.selectProfile(this.initialProfile().category);
+      }
     },
     methods: {
       categoryName(id) {
         const found = this.categories.find((category) => category.id === id);
-        return found ? found.name : (id || '—');
+        const name = found ? found.name : (id || '—');
+        // Seeded categories carry English default names ("Notebooks"). Only an
+        // untouched default is translated; a name the team edited is their data.
+        const key = CATEGORY_NAME_KEYS[String(name || '').trim().toLowerCase()];
+        return key ? tr(key) : name;
+      },
+      // "Activo" over a profile with no metrics reads as a full check; name what
+      // it actually does. A profile can also measure values without a single
+      // threshold: then the check runs, but no value-based alert can fire.
+      profileTag(profile) {
+        if (!profile || !profile.enabled) return { label: tr('ui.monitoring.settings.tag.inactive'), tone: 'neutral' };
+        const metrics = profile.metrics || [];
+        if (!metrics.length) return { label: tr('ui.monitoring.settings.tag.availability_only'), tone: 'neutral' };
+        const thresholds = profile.thresholds || {};
+        const alertsByValue = metrics.some((id) => {
+          const row = thresholds[id] || {};
+          return row.warning !== undefined && row.warning !== null && row.warning !== ''
+            || row.critical !== undefined && row.critical !== null && row.critical !== '';
+        });
+        return {
+          label: alertsByValue ? tr('ui.monitoring.settings.tag.active') : tr('ui.monitoring.settings.tag.checks_only'),
+          tone: alertsByValue ? 'ok' : 'neutral'
+        };
       },
       fmtValue(value, unit) {
         if (value === null || value === undefined || value === '') return '—';
@@ -243,6 +407,13 @@
       },
       profileFor(category) {
         return this.profiles.find((profile) => profile.category === category) || null;
+      },
+      // El perfil que se abre primero debe mostrar la vista en uso: uno activo
+      // con métricas antes que uno inactivo o de solo disponibilidad.
+      initialProfile() {
+        return this.profiles.find((item) => item.enabled && (item.metrics || []).length)
+          || this.profiles.find((item) => item.enabled)
+          || this.profiles[0];
       },
       selectProfile(category) {
         const profile = this.profileFor(category);
@@ -252,9 +423,31 @@
         this.notice = '';
       },
       metricLabel(id) { return METRIC_KEYS[id] ? tr(METRIC_KEYS[id]) : id; },
+      metricUnit(id) { return METRIC_UNITS[id] || ''; },
+      metricName(id) {
+        const unit = this.metricUnit(id);
+        return unit ? this.metricLabel(id) + ' (' + unit + ')' : this.metricLabel(id);
+      },
+      intervalText(seconds) {
+        const value = Number(seconds);
+        if (!Number.isFinite(value) || value <= 0) return tr('ui.monitoring.interval.none');
+        return tr('ui.monitoring.interval.every', { duration: durationText(value) });
+      },
+      waitText(seconds) { return durationText(seconds); },
+      exporterKindLabel(id) {
+        const labels = {
+          blackbox: 'ui.monitoring.exporter.kind.blackbox',
+          snmp: 'ui.monitoring.exporter.kind.snmp',
+          node: 'ui.monitoring.exporter.kind.node',
+          windows: 'ui.monitoring.exporter.kind.windows',
+          other: 'ui.monitoring.exporter.kind.other'
+        };
+        return tr(labels[id] || labels.other);
+      },
       checkLabel(id) {
+        // The catalog owns the Spanish name; a server label is only the fallback.
         const found = this.checkTypes.find((check) => check.id === id);
-        return found && found.label ? found.label : Mapping.checkMeta(id).label;
+        return Mapping.checkMeta(id).label || (found && found.label) || id;
       },
       toggleProfileMetric(id) {
         const index = this.profile.metrics.indexOf(id);
@@ -376,9 +569,7 @@
       <section class="page mon-page mon-settings" aria-labelledby="mon-settings-title">
         <header class="mon-head">
           <div class="mon-head__copy">
-            <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.settings.eyebrow') }}</p>
             <h1 id="mon-settings-title">{{ $t('ui.monitoring.nav.monitoring') }}</h1>
-            <p class="page-sub">{{ $t('ui.monitoring.settings.monitoring_sub') }}</p>
           </div>
           <div class="mon-head__actions">
             <button type="button" class="btn btn--secondary" :disabled="loading" @click="app.loadMonitoringConfig()">
@@ -402,7 +593,6 @@
           <div class="mon-panel">
             <header class="mon-panel__head">
               <h2 class="mon-panel__title">{{ $t('ui.monitoring.settings.profiles') }}</h2>
-              <span class="mon-panel__sub">{{ $t('ui.monitoring.settings.profiles_sub') }}</span>
             </header>
             <ul class="mon-settings__list">
               <li v-for="profile in profiles" :key="profile.category">
@@ -410,13 +600,13 @@
                   <button type="button" class="mon-settings-table__name" :class="{ 'is-active': profile.category === selectedCategory }"
                           @click="selectProfile(profile.category)">
                     {{ categoryName(profile.category) }}
-                    <span class="mon-tag" :class="profile.enabled ? 'mon-tag--ok' : 'mon-tag--neutral'">{{ profile.enabled ? $t('ui.monitoring.settings.tag.active') : $t('ui.monitoring.settings.tag.inactive') }}</span>
+                    <span class="mon-tag" :class="profileTag(profile).tone === 'ok' ? 'mon-tag--ok' : 'mon-tag--neutral'">{{ profileTag(profile).label }}</span>
                   </button>
-                  <span class="mon-settings-table__hint mono">{{ $t('ui.monitoring.settings.profile_meta', { check: profile.checkType ? checkLabel(profile.checkType) : $t('ui.monitoring.settings.no_type'), interval: profile.intervalSeconds || '—', metrics: (profile.metrics || []).map(id => metricLabel(id)).join(', ') || $t('ui.monitoring.settings.no_metrics') }) }}</span>
+                  <span class="mon-settings-table__hint mono">{{ $t('ui.monitoring.settings.profile_meta', { check: profile.checkType ? checkLabel(profile.checkType) : $t('ui.monitoring.settings.no_type'), interval: intervalText(profile.intervalSeconds), metrics: (profile.metrics || []).map(id => metricLabel(id)).join(', ') || $t('ui.monitoring.settings.no_metrics') }) }}</span>
                 </div>
               </li>
             </ul>
-            <p v-if="!profiles.length" class="empty-state">{{ $t('ui.monitoring.settings.profiles_empty') }}</p>
+            <p v-if="!profiles.length && !app.monitoringConfigError" class="empty-state">{{ $t('ui.monitoring.settings.profiles_empty') }}</p>
           </div>
 
           <form class="mon-panel mon-settings__block" @submit.prevent="saveProfile">
@@ -427,7 +617,7 @@
               <span class="field__label">{{ $t('ui.monitoring.field.category') }}</span>
               <span class="select-field">
                 <select v-model="profile.category" :disabled="!canProfiles" @change="selectProfile(profile.category)">
-                  <option v-for="category in categories" :key="category.id" :value="category.id">{{ category.name }}</option>
+                  <option v-for="category in categories" :key="category.id" :value="category.id">{{ categoryName(category.id) || category.name }}</option>
                 </select>
               </span>
             </label>
@@ -443,7 +633,7 @@
             <label class="field">
               <span class="field__label">{{ $t('ui.monitoring.settings.field.check_type') }}</span>
               <span class="select-field">
-                <select v-model="profile.checkType" :disabled="!canProfiles">
+                <select v-model="profile.checkType" :disabled="profileFieldsLocked">
                   <option value="">{{ $t('ui.monitoring.settings.no_type') }}</option>
                   <option v-for="type in checkTypes" :key="type.id" :value="type.id">{{ type.label }}</option>
                 </select>
@@ -451,55 +641,69 @@
             </label>
             <label class="field">
               <span class="field__label">{{ $t('ui.monitoring.settings.field.interval_seconds') }}</span>
-              <input v-model.number="profile.intervalSeconds" type="number" min="10" step="1" :disabled="!canProfiles">
+              <span class="select-field">
+                <select v-model.number="profile.intervalSeconds" :disabled="profileFieldsLocked">
+                  <option v-for="value in intervalChoices" :key="value" :value="value">{{ intervalText(value) }}</option>
+                </select>
+              </span>
             </label>
             <fieldset class="field">
               <legend class="field__label">{{ $t('ui.monitoring.settings.field.metrics') }}</legend>
               <div class="mon-toggle-group">
                 <label v-for="metric in metrics" :key="metric.id" class="mon-toggle">
                   <input type="checkbox" :value="metric.id" :checked="profile.metrics.indexOf(metric.id) !== -1"
-                         :disabled="!canProfiles" @change="toggleProfileMetric(metric.id)">
+                         :disabled="profileFieldsLocked" @change="toggleProfileMetric(metric.id)">
                   <span>{{ metric.label }}</span>
                 </label>
               </div>
             </fieldset>
-            <div class="mon-thresholds">
+            <div v-if="thresholdRows.length" class="mon-thresholds">
               <div class="mon-settings-table__head">{{ $t('ui.monitoring.device.metric_aria') }}</div>
               <div class="mon-settings-table__head">{{ $t('ui.monitoring.settings.threshold.warning') }}</div>
               <div class="mon-settings-table__head">{{ $t('ui.monitoring.severity.critical') }}</div>
-              <template v-for="metric in metrics" :key="'th-' + metric.id">
-                <div class="mon-settings-table__name">{{ metric.label }}</div>
-                <input class="mon-input" type="number" step="0.01" :disabled="!canProfiles"
-                       :aria-label="$t('ui.monitoring.settings.threshold.warning_aria', { metric: metric.label })"
+              <template v-for="metric in thresholdRows" :key="'th-' + metric.id">
+                <div class="mon-settings-table__name">{{ metricName(metric.id) }}</div>
+                <input class="mon-input" type="number" step="0.01" :disabled="profileFieldsLocked"
+                       :placeholder="$t('ui.monitoring.settings.threshold.empty_cell')"
+                       :aria-label="$t('ui.monitoring.settings.threshold.warning_aria', { metric: metricName(metric.id) })"
                        :value="profile.thresholds[metric.id] ? profile.thresholds[metric.id].warning : ''"
                        @input="setThreshold(metric.id, 'warning', $event.target.value)">
-                <input class="mon-input" type="number" step="0.01" :disabled="!canProfiles"
-                       :aria-label="$t('ui.monitoring.settings.threshold.critical_aria', { metric: metric.label })"
+                <input class="mon-input" type="number" step="0.01" :disabled="profileFieldsLocked"
+                       :placeholder="$t('ui.monitoring.settings.threshold.empty_cell')"
+                       :aria-label="$t('ui.monitoring.settings.threshold.critical_aria', { metric: metricName(metric.id) })"
                        :value="profile.thresholds[metric.id] ? profile.thresholds[metric.id].critical : ''"
                        @input="setThreshold(metric.id, 'critical', $event.target.value)">
               </template>
             </div>
-            <label class="field">
+            <p v-else class="field__hint">{{ $t('ui.monitoring.settings.threshold.none') }}</p>
+            <p v-if="thresholdRows.length && !Object.keys(profile.thresholds || {}).length" class="field__hint">{{ $t('ui.monitoring.settings.threshold.empty_hint') }}</p>
+            <p v-if="equalThresholds.length" class="field__hint">{{ $t('ui.monitoring.settings.threshold.equal', { list: equalThresholds.join(', ') }) }}</p>
+            <label v-if="Object.keys(profile.thresholds || {}).length" class="field">
               <span class="field__label">{{ $t('ui.monitoring.settings.field.min_duration_alert') }}</span>
               <span class="select-field">
-                <select v-model.number="profile.minimumDurationSeconds" :disabled="!canProfiles">
-                  <option v-for="duration in durations" :key="duration" :value="duration">{{ duration === 0 ? $t('ui.monitoring.duration.no_wait') : duration + ' s' }}</option>
+                <select v-model.number="profile.minimumDurationSeconds" :disabled="profileFieldsLocked">
+                  <option v-for="duration in durations" :key="duration" :value="duration">{{ waitText(duration) }}</option>
                 </select>
               </span>
             </label>
-            <label class="field">
+            <label v-if="needsExporter" class="field">
               <span class="field__label">{{ $t('ui.monitoring.config.exporter') }}</span>
-              <input v-model="profile.exporterId" type="text" maxlength="80" :disabled="!canProfiles" :placeholder="$t('ui.monitoring.settings.placeholder.exporter_ref')">
+              <span class="select-field">
+                <select v-model="profile.exporterId" :disabled="profileFieldsLocked">
+                  <option value="">{{ $t(hasGlobalOrigin ? 'ui.monitoring.settings.exporter_global' : 'ui.monitoring.settings.exporter_inherit') }}</option>
+                  <option v-for="choice in exporterChoices" :key="choice.id" :value="choice.id">{{ choice.label }}</option>
+                </select>
+              </span>
+              <span v-if="!exporterChoices.length" class="field__hint">{{ $t(hasGlobalOrigin ? 'ui.monitoring.settings.exporter_global_hint' : 'ui.monitoring.settings.exporter_none') }}</span>
             </label>
-            <div class="form-grid--two">
+            <div v-if="profile.checkType === 'snmp'" class="form-grid--two">
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.config.snmp_module') }}</span>
-                <input v-model="profile.snmpModule" type="text" maxlength="80" :disabled="!canProfiles">
+                <input v-model="profile.snmpModule" type="text" maxlength="80" :disabled="profileFieldsLocked">
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.config.snmp_credential') }}</span>
-                <input v-model="profile.snmpAuthRef" type="text" maxlength="80" :disabled="!canProfiles" :placeholder="$t('ui.monitoring.settings.placeholder.deployment_ref')">
-                <span class="field__hint">{{ $t('ui.monitoring.settings.hint.secret_ref') }}</span>
+                <input v-model="profile.snmpAuthRef" type="text" maxlength="80" :disabled="profileFieldsLocked">
               </label>
             </div>
             <div class="mon-settings__actions">
@@ -515,12 +719,18 @@
               <span class="mon-panel__sub">{{ $t('ui.monitoring.settings.override_sub') }}</span>
             </header>
             <label class="field">
+              <span class="field__label">{{ $t('ui.monitoring.field.search') }}</span>
+              <input v-model="overrideQuery" type="search" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.search_asset')">
+            </label>
+            <label class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.asset') }}</span>
-              <input v-model="override.assetId" type="text" list="mon-asset-options" maxlength="80" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.asset_uuid')">
-              <span class="field__hint">{{ $t('ui.monitoring.settings.override_assets_hint', { shown: assets.length, total: app.monitoringAssetsTotal }) }}</span>
-              <datalist id="mon-asset-options">
-                <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
-              </datalist>
+              <span class="select-field">
+                <select id="mon-override-asset" v-model="override.assetId" :disabled="!canAssets">
+                  <option value="">{{ $t('ui.monitoring.settings.placeholder.select_asset') }}</option>
+                  <option v-for="asset in filteredAssets" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
+                </select>
+              </span>
+              <span v-if="!overrideQuery && filteredAssets.length < app.monitoringAssetsTotal" class="field__hint">{{ $t('ui.monitoring.settings.override_assets_hint', { shown: filteredAssets.length, total: app.monitoringAssetsTotal }) }}</span>
             </label>
             <div class="form-grid--two">
               <label class="field">
@@ -552,14 +762,19 @@
             <div class="form-grid--two">
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.settings.field.interval_seconds') }}</span>
-                <input v-model="override.intervalSeconds" type="number" min="10" step="1" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.inherit')">
+                <span class="select-field">
+                  <select v-model="override.intervalSeconds" :disabled="!canAssets">
+                    <option value="">{{ $t('ui.monitoring.settings.option.inherit') }}</option>
+                    <option v-for="value in intervals" :key="value" :value="value">{{ intervalText(value) }}</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.config.min_duration') }}</span>
                 <span class="select-field">
                   <select v-model="override.minimumDurationSeconds" :disabled="!canAssets">
                     <option value="">{{ $t('ui.monitoring.settings.option.inherit') }}</option>
-                    <option v-for="duration in durations" :key="duration" :value="duration">{{ duration === 0 ? $t('ui.monitoring.duration.no_wait') : duration + ' s' }}</option>
+                    <option v-for="duration in durations" :key="duration" :value="duration">{{ waitText(duration) }}</option>
                   </select>
                 </span>
               </label>
@@ -567,14 +782,19 @@
             <div class="form-grid--two">
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.config.exporter') }}</span>
-                <input v-model="override.exporterId" type="text" maxlength="80" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.inherit')">
+                <span class="select-field">
+                  <select v-model="override.exporterId" :disabled="!canAssets">
+                    <option value="">{{ $t('ui.monitoring.settings.option.inherit') }}</option>
+                    <option v-for="choice in exporterChoices" :key="choice.id" :value="choice.id">{{ choice.label }}</option>
+                  </select>
+                </span>
               </label>
-              <label class="field">
+              <label v-if="override.checkType === 'snmp'" class="field">
                 <span class="field__label">{{ $t('ui.monitoring.config.snmp_module') }}</span>
                 <input v-model="override.snmpModule" type="text" maxlength="80" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.inherit')">
               </label>
             </div>
-            <label class="field">
+            <label v-if="override.checkType === 'snmp'" class="field">
               <span class="field__label">{{ $t('ui.monitoring.config.snmp_credential') }}</span>
               <input v-model="override.snmpAuthRef" type="text" maxlength="80" :disabled="!canAssets" :placeholder="$t('ui.monitoring.settings.placeholder.inherit_ref')">
             </label>
@@ -592,7 +812,6 @@
               <button type="submit" class="btn btn--primary" :disabled="!canAssets || busy">{{ busy ? $t('ui.common.saving') : $t('ui.monitoring.settings.action.save_override') }}</button>
             </div>
           </form>
-          <p class="mon-panel__sub">{{ $t('ui.monitoring.settings.override_note') }}</p>
         </div>
 
         <div v-if="tab === 'exporters'" class="mon-grid mon-grid--split">
@@ -601,7 +820,7 @@
             <ul class="mon-settings__list">
               <li v-for="exporter in exporters" :key="exporter.id">
                 <span class="mon-settings-table__name">{{ exporter.name }}</span>
-                <span class="mon-settings-table__hint mono">{{ exporter.kind }} · {{ exporter.module }} · {{ exporter.enabled ? $t('ui.monitoring.settings.status.active_m') : $t('ui.monitoring.settings.status.inactive_m') }}</span>
+                <span class="mon-settings-table__hint mono">{{ exporterKindLabel(exporter.kind) }} · {{ exporter.enabled ? $t('ui.monitoring.settings.status.active_m') : $t('ui.monitoring.settings.status.inactive_m') }}</span>
               </li>
             </ul>
             <p v-if="!exporters.length" class="empty-state">{{ $t('ui.monitoring.settings.exporters_empty') }}</p>
@@ -617,10 +836,10 @@
                 <span class="field__label">{{ $t('ui.monitoring.settings.field.kind') }}</span>
                 <span class="select-field">
                   <select v-model="exporter.kind" :disabled="!canExporters">
-                    <option value="blackbox">{{ $t('ui.monitoring.exporter.blackbox') }}</option>
-                    <option value="snmp">{{ $t('ui.monitoring.check.snmp') }}</option>
-                    <option value="node">{{ $t('ui.monitoring.check.node') }}</option>
-                    <option value="windows">{{ $t('ui.monitoring.check.windows') }}</option>
+                    <option value="blackbox">{{ $t('ui.monitoring.exporter.kind.blackbox') }}</option>
+                    <option value="snmp">{{ $t('ui.monitoring.exporter.kind.snmp') }}</option>
+                    <option value="node">{{ $t('ui.monitoring.exporter.kind.node') }}</option>
+                    <option value="windows">{{ $t('ui.monitoring.exporter.kind.windows') }}</option>
                   </select>
                 </span>
               </label>
@@ -659,7 +878,8 @@
       return {
         tab: 'windows',
         window: windowForm(null),
-        silence: { assetId: '', hours: 4, comment: '' },
+        silence: { assetId: '', choice: '4', customHours: 4, comment: '' },
+        assetQuery: '',
         editingWindowId: '',
         busy: false,
         error: '',
@@ -673,18 +893,22 @@
       assets() {
         const rows = this.app.monitoringAssets.map((asset) => ({
           id: asset.id,
-          label: tr('ui.monitoring.settings.asset_option', { name: asset.name || asset.id, code: asset.quickCode || asset.id })
+          name: asset.name || asset.id,
+          code: asset.quickCode || '',
+          label: assetOption(asset)
         }));
         const seen = {};
         rows.forEach((row) => { seen[row.id] = true; });
         (this.window.assetIds || []).forEach((id) => {
           if (id && !seen[id]) {
             seen[id] = true;
-            rows.push({ id, label: id });
+            rows.push({ id, name: String(id).slice(0, 8), code: '', label: String(id).slice(0, 8) });
           }
         });
         return rows;
       },
+      filteredAssets() { return matchAssets(this.assets, this.assetQuery); },
+      timezones() { return timezoneChoices(this.window.timezone).map(zoneOption); },
       days() { return DAYS.map((day) => ({ id: day.id, label: tr(day.key) })); },
       tabs() {
         return [
@@ -704,9 +928,21 @@
       this.prefillPreparedWindow();
     },
     methods: {
+      // The picker label already removed the repeated site token; splitting the
+      // short code into its own nowrap span keeps it from breaking at the hyphen
+      // without freezing the whole asset name.
+      assetLabelName(asset) {
+        const parts = String((asset && asset.label) || '').split(' · ');
+        return parts.length > 1 ? parts.slice(0, -1).join(' · ') : parts[0];
+      },
+      assetLabelCode(asset) {
+        const parts = String((asset && asset.label) || '').split(' · ');
+        return parts.length > 1 ? parts[parts.length - 1] : '';
+      },
       fmtDateTime(iso) {
         return iso ? window.ItsmI18n.formatDate(iso, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
       },
+      shiftChoices(value) { return timeChoices(value); },
       prefillPreparedWindow() {
         const prepared = this.app.monitoringApi && this.app.monitoringApi.prepared;
         if (!prepared) return;
@@ -782,28 +1018,37 @@
           this.error = tr('ui.alerts.error.silence_reason');
           return;
         }
+        const hours = this.silence.choice === 'custom' ? Number(this.silence.customHours) : Number(this.silence.choice);
+        if (!hours || hours < 1) {
+          this.error = tr('ui.monitoring.silence.error_hours');
+          return;
+        }
+        const assetLabel = this.assetLabel(assetId);
         this.busy = true;
         let result;
         try {
-          result = await this.app.silenceMonitoringAsset(assetId, { hours: this.silence.hours, comment: this.silence.comment });
+          result = await this.app.silenceMonitoringAsset(assetId, { hours, comment: this.silence.comment });
         } finally {
           this.busy = false;
         }
         if (!result.ok) this.error = result.error || tr('ui.monitoring.silence.failed');
         else {
-          this.notice = tr('ui.alerts.notice.silence_applied', { asset: assetId });
-          this.silence = { assetId: '', hours: 4, comment: '' };
+          this.notice = tr('ui.alerts.notice.silence_applied', { asset: assetLabel });
+          this.silence = { assetId: '', choice: '4', customHours: 4, comment: '' };
           this.app.showToast(tr('ui.alerts.toast.silence_applied'));
         }
+      },
+      assetLabel(id) {
+        const key = text(id);
+        const found = this.assets.find((asset) => asset.id === key);
+        return found ? found.label : '';
       }
     },
     template: `
       <section class="page mon-page mon-settings" aria-labelledby="alert-settings-title">
         <header class="mon-head">
           <div class="mon-head__copy">
-            <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.settings.eyebrow') }}</p>
             <h1 id="alert-settings-title">{{ $t('ui.alerts.title') }}</h1>
-            <p class="page-sub">{{ $t('ui.alerts.sub') }}</p>
           </div>
         </header>
 
@@ -819,7 +1064,6 @@
           <form class="mon-panel mon-window-form" @submit.prevent="saveWindow">
             <header class="mon-panel__head">
               <h2 class="mon-panel__title">{{ editingWindowId ? $t('ui.alerts.window.edit') : $t('ui.alerts.window.new') }}</h2>
-              <span class="mon-panel__sub">{{ $t('ui.alerts.window.sub') }}</span>
             </header>
             <label class="field">
               <span class="field__label">{{ $t('ui.common.name') }}</span>
@@ -827,14 +1071,14 @@
             </label>
             <fieldset class="field mon-window-form__assets">
               <legend class="field__label">{{ $t('ui.alerts.window.assets') }}</legend>
-              <div class="mon-toggle-group">
-                <label v-for="asset in assets" :key="asset.id" class="mon-toggle">
+              <input v-model="assetQuery" type="search" class="mon-input mon-input--wide" :placeholder="$t('ui.monitoring.settings.placeholder.search_asset')" :disabled="!canEdit">
+              <div v-if="filteredAssets.length" class="mon-toggle-group">
+                <label v-for="asset in filteredAssets" :key="asset.id" class="mon-toggle">
                   <input type="checkbox" :value="asset.id" :checked="window.assetIds.indexOf(asset.id) !== -1" :disabled="!canEdit" @change="toggleAsset(asset.id)">
-                  <span>{{ asset.label }}</span>
+                  <span>{{ assetLabelName(asset) }}<template v-if="assetLabelCode(asset)"><span class="mono" style="white-space:nowrap">&nbsp;·&nbsp;{{ assetLabelCode(asset) }}</span></template></span>
                 </label>
               </div>
-              <input v-model="window.assetIdsText" type="text" class="mon-input mon-input--wide" :placeholder="$t('ui.alerts.window.assets_placeholder')"
-                     :disabled="!canEdit" @change="window.assetIds = Array.from(new Set(window.assetIds.concat(window.assetIdsText.split(/[\\s,]+/).filter(Boolean))))">
+              <p v-else class="field__hint">{{ $t('ui.monitoring.settings.asset_search_empty') }}</p>
             </fieldset>
             <fieldset class="field mon-window-form__days">
               <legend class="field__label">{{ $t('ui.alerts.window.days') }}</legend>
@@ -848,15 +1092,27 @@
             <div class="mon-window-form__times">
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.start') }}</span>
-                <input v-model="window.startTime" type="time" :disabled="!canEdit" required>
+                <span class="select-field">
+                  <select v-model="window.startTime" :disabled="!canEdit" required>
+                    <option v-for="slot in shiftChoices(window.startTime)" :key="'start-' + slot" :value="slot">{{ slot }}</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.end') }}</span>
-                <input v-model="window.endTime" type="time" :disabled="!canEdit" required>
+                <span class="select-field">
+                  <select v-model="window.endTime" :disabled="!canEdit" required>
+                    <option v-for="slot in shiftChoices(window.endTime)" :key="'end-' + slot" :value="slot">{{ slot }}</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.timezone') }}</span>
-                <input v-model="window.timezone" type="text" maxlength="64" :disabled="!canEdit" required>
+                <span class="select-field">
+                  <select v-model="window.timezone" :disabled="!canEdit" required>
+                    <option v-for="zone in timezones" :key="zone.id" :value="zone.id">{{ zone.label }}</option>
+                  </select>
+                </span>
               </label>
             </div>
             <label class="field">
@@ -895,22 +1151,35 @@
             <header class="mon-panel__head"><h2 class="mon-panel__title">{{ $t('ui.alerts.silence.title') }}</h2></header>
             <p class="mon-panel__sub">{{ $t('ui.alerts.silence.sub') }}</p>
             <label class="field">
+              <span class="field__label">{{ $t('ui.monitoring.field.search') }}</span>
+              <input v-model="assetQuery" type="search" :disabled="!canEdit" :placeholder="$t('ui.monitoring.settings.placeholder.search_asset')">
+            </label>
+            <label class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.asset') }}</span>
-              <input v-model="silence.assetId" type="text" list="alert-asset-options" maxlength="80" :disabled="!canEdit" :placeholder="$t('ui.alerts.silence.asset_placeholder')">
-              <datalist id="alert-asset-options">
-                <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
-              </datalist>
+              <span class="select-field">
+                <select v-model="silence.assetId" :disabled="!canEdit">
+                  <option value="">{{ $t('ui.monitoring.settings.placeholder.select_asset') }}</option>
+                  <option v-for="asset in filteredAssets" :key="asset.id" :value="asset.id">{{ asset.label }}</option>
+                </select>
+              </span>
             </label>
             <div class="mon-hours">
               <label class="field mon-hours__field">
                 <span class="field__label">{{ $t('ui.monitoring.silence.duration') }}</span>
-                <select v-model.number="silence.hours" :disabled="!canEdit">
-                  <option :value="1">{{ $t('ui.monitoring.silence.hours_1') }}</option>
-                  <option :value="4">{{ $t('ui.monitoring.silence.hours_4') }}</option>
-                  <option :value="8">{{ $t('ui.monitoring.silence.hours_8') }}</option>
-                  <option :value="24">{{ $t('ui.monitoring.silence.hours_24') }}</option>
-                  <option :value="72">{{ $t('ui.monitoring.silence.hours_72') }}</option>
-                </select>
+                <span class="select-field">
+                  <select v-model="silence.choice" :disabled="!canEdit">
+                    <option value="1">{{ $t('ui.monitoring.silence.hours_1') }}</option>
+                    <option value="4">{{ $t('ui.monitoring.silence.hours_4') }}</option>
+                    <option value="8">{{ $t('ui.monitoring.silence.hours_8') }}</option>
+                    <option value="24">{{ $t('ui.monitoring.silence.hours_24') }}</option>
+                    <option value="168">{{ $t('ui.monitoring.silence.hours_168') }}</option>
+                    <option value="custom">{{ $t('ui.monitoring.silence.custom') }}</option>
+                  </select>
+                </span>
+              </label>
+              <label v-if="silence.choice === 'custom'" class="field mon-hours__field">
+                <span class="field__label">{{ $t('ui.monitoring.silence.custom_hours') }}</span>
+                <input v-model.number="silence.customHours" type="number" min="1" max="720" inputmode="numeric" :disabled="!canEdit">
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.silence.reason') }}</span>
@@ -921,7 +1190,6 @@
               <button type="submit" class="btn btn--primary" :disabled="!canEdit || busy">{{ busy ? $t('ui.alerts.silence.applying') : $t('ui.alerts.silence.submit') }}</button>
             </div>
           </form>
-          <p class="mon-panel__sub">{{ $t('ui.alerts.silence.note') }}</p>
         </div>
       </section>
     `
@@ -950,6 +1218,7 @@
       rules() { return this.app.notificationRules; },
       defaults() { return this.app.notificationDefaults; },
       recipients() { return this.app.notificationRecipients; },
+      timezones() { return timezoneChoices(this.rule.timezone).map(zoneOption); },
       testStates() { return this.app.notificationTestStates; },
       severities() {
         return [
@@ -970,21 +1239,60 @@
           { id: 'smtp', label: 'SMTP' },
           { id: 'telegram', label: 'Telegram' }
         ];
+      },
+      // Solo un canal externo usa credencial; preguntarla en un canal interno
+      // es pedir un dato que ese canal no consume.
+      channelNeedsCredential() { return !!this.channel.kind && this.channel.kind !== 'internal'; },
+      // Referencias ya usadas por otros canales: el campo las ofrece en vez de
+      // exigir que alguien recuerde el nombre exacto.
+      credentialOptions() {
+        const refs = new Set();
+        (this.channels || []).forEach((channel) => { if (channel.secretRef) refs.add(channel.secretRef); });
+        if (this.channel.secretRef) refs.add(this.channel.secretRef);
+        return Array.from(refs);
       }
     },
     async mounted() {
       if (this.app.monitoringAvailable) await this.app.loadNotificationConfig();
     },
     methods: {
+      shiftChoices(value) { return timeChoices(value); },
+      waitText(seconds) { return durationText(seconds); },
+      recipientSelected(value, id) { return idsFromText(value).indexOf(id) !== -1; },
+      toggleRecipient(field, id) {
+        const ids = idsFromText(this.rule[field]);
+        const index = ids.indexOf(id);
+        if (index === -1) ids.push(id); else ids.splice(index, 1);
+        this.rule[field] = ids.join(', ');
+      },
       channelKindLabel(kind) { return (this.channelKinds.find((item) => item.id === kind) || {}).label || kind; },
+      onChannelKind(kind) {
+        if (this.channel.id) return;
+        const suggestions = {
+          internal: 'ui.notifications.settings.name_suggestion.internal',
+          smtp: 'ui.notifications.settings.name_suggestion.smtp',
+          telegram: 'ui.notifications.settings.name_suggestion.telegram'
+        };
+        const suggestion = tr(suggestions[kind] || suggestions.internal);
+        if (suggestion && !text(this.channel.name)) this.channel.name = suggestion;
+      },
+      recipientLabel(id) { return this.app.notificationRecipientLabel ? this.app.notificationRecipientLabel(id) : String(id || '').slice(0, 8); },
       severityLabel(id) { return (this.severities.find((item) => item.id === id) || {}).label || id; },
       channelState(channel) {
         if (!channel.enabled) return tr('ui.notifications.settings.state.inactive');
-        return channel.configured ? tr('ui.notifications.settings.state.configured') : tr('ui.notifications.settings.state.missing_credential');
+        return channel.configured ? tr('ui.monitoring.settings.tag.active') : tr('ui.notifications.settings.state.missing_credential');
       },
       testState(channel) {
         const state = this.testStates[channel.id];
-        return state ? (state.state === 'pending' ? tr('ui.notifications.settings.state.queued') : state.state) : '';
+        if (!state) return '';
+        const key = { pending: 'queued', sent: 'sent', failed: 'failed' }[state.state];
+        if (!key) return '';
+        const labels = {
+          queued: tr('ui.notifications.settings.test_state.queued'),
+          sent: tr('ui.notifications.settings.test_state.sent'),
+          failed: tr('ui.notifications.settings.test_state.failed')
+        };
+        return labels[key];
       },
       editChannel(item) {
         this.channel = channelForm(item);
@@ -996,6 +1304,10 @@
         if (!this.canEdit || this.busy) return;
         if (hasRawSecret(this.channel)) {
           this.error = tr('ui.notifications.settings.error.raw_secret');
+          return;
+        }
+        if (!this.channel.kind) {
+          this.error = tr('ui.notifications.settings.error.channel_kind');
           return;
         }
         if (!text(this.channel.name)) {
@@ -1106,9 +1418,7 @@
       <section class="page mon-page mon-settings" aria-labelledby="notif-settings-title">
         <header class="mon-head">
           <div class="mon-head__copy">
-            <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.monitoring.settings.eyebrow') }}</p>
             <h1 id="notif-settings-title">{{ $t('ui.notifications.title') }}</h1>
-            <p class="page-sub">{{ $t('ui.notifications.settings.sub') }}</p>
           </div>
         </header>
 
@@ -1127,34 +1437,31 @@
           <div class="mon-panel">
             <header class="mon-panel__head">
               <h2 class="mon-panel__title">{{ $t('ui.notifications.settings.channels') }}</h2>
-              <span class="mon-panel__sub">{{ $t('ui.notifications.settings.channels_sub', { days: app.notificationRetentionDays || '—' }) }}</span>
             </header>
             <ul class="mon-settings__list">
               <li v-for="item in channels" :key="item.id" class="mon-channel">
                 <div>
                   <span class="mon-settings-table__name">{{ item.name }}</span>
-                  <span class="mon-settings-table__hint mono">{{ channelKindLabel(item.kind) }} · {{ channelState(item) }}<template v-if="item.secretRef">{{ $t('ui.notifications.settings.channel_ref', { ref: item.secretRef }) }}</template></span>
+                  <span class="mon-settings-table__hint mono"><template v-if="item.kind !== 'internal'">{{ channelKindLabel(item.kind) }} · </template>{{ channelState(item) }}<template v-if="item.secretRef">{{ $t('ui.notifications.settings.channel_ref', { ref: item.secretRef }) }}</template></span>
                   <span v-if="testState(item)" class="mon-panel__sub">{{ $t('ui.notifications.settings.test_line', { state: testState(item) }) }}</span>
                 </div>
                 <div class="mon-channel__actions">
-                  <button type="button" class="text-button" :disabled="!canEdit" @click="editChannel(item)">{{ $t('ui.alerts.action.edit') }}</button>
-                  <button type="button" class="text-button" :disabled="!canEdit" @click="testChannel(item)">{{ $t('ui.notifications.action.send_test') }}</button>
+                  <button type="button" class="btn btn--secondary" :disabled="!canEdit" @click="editChannel(item)">{{ $t('ui.alerts.action.edit') }}</button>
+                  <button type="button" class="btn btn--secondary" :disabled="!canEdit" @click="testChannel(item)">{{ $t('ui.notifications.action.send_test') }}</button>
                 </div>
               </li>
             </ul>
-            <p v-if="!channels.length" class="empty-state">{{ $t('ui.notifications.settings.channels_empty') }}</p>
+            <p v-if="!channels.length && !errorFromApi" class="empty-state">{{ $t('ui.notifications.settings.channels_empty') }}</p>
           </div>
 
           <form class="mon-panel mon-channel__form" @submit.prevent="saveChannel">
             <header class="mon-panel__head"><h2 class="mon-panel__title">{{ channel.id ? $t('ui.notifications.settings.channel_edit') : $t('ui.notifications.settings.channel_new') }}</h2></header>
-            <div class="mon-channel__note">
-              {{ $t('ui.notifications.settings.channel_note') }}
-            </div>
             <div class="form-grid--two">
               <label class="field">
                 <span class="field__label">{{ $t('ui.monitoring.settings.field.kind') }}</span>
                 <span class="select-field">
-                  <select v-model="channel.kind" :disabled="!canEdit">
+                  <select v-model="channel.kind" :disabled="!canEdit" @change="onChannelKind(channel.kind)">
+                    <option v-if="!channel.id" value="" disabled>{{ $t('ui.notifications.settings.kind.choose') }}</option>
                     <option v-for="kind in channelKinds" :key="kind.id" :value="kind.id">{{ kind.label }}</option>
                   </select>
                 </span>
@@ -1164,10 +1471,13 @@
                 <input v-model="channel.name" type="text" maxlength="80" :disabled="!canEdit" required>
               </label>
             </div>
-            <label class="field">
+            <label v-if="channelNeedsCredential" class="field">
               <span class="field__label">{{ $t('ui.notifications.settings.field.secret_ref') }}</span>
-              <input v-model="channel.secretRef" type="text" maxlength="80" :disabled="!canEdit || channel.kind === 'internal'"
+              <input v-model="channel.secretRef" type="text" maxlength="80" :disabled="!canEdit" list="mon-channel-credentials"
                      :placeholder="$t('ui.notifications.settings.placeholder.secret_ref')">
+              <datalist id="mon-channel-credentials">
+                <option v-for="ref in credentialOptions" :key="ref" :value="ref"></option>
+              </datalist>
               <span class="field__hint">{{ $t('ui.notifications.settings.hint.secret_ref') }}</span>
             </label>
             <label v-if="channel.kind === 'smtp'" class="field">
@@ -1179,7 +1489,7 @@
               <input v-model="channel.chatId" type="text" maxlength="80" :disabled="!canEdit" :placeholder="$t('ui.notifications.settings.placeholder.chat')">
               <span class="field__hint">{{ $t('ui.notifications.settings.hint.chat') }}</span>
             </label>
-            <label class="field">
+            <label v-if="channel.id" class="field">
               <span class="field__label">{{ $t('ui.monitoring.field.state') }}</span>
               <span class="select-field">
                 <select v-model="channel.enabled" :disabled="!canEdit">
@@ -1199,23 +1509,22 @@
           <div class="mon-panel">
             <header class="mon-panel__head">
               <h2 class="mon-panel__title">{{ $t('ui.notifications.settings.rules') }}</h2>
-              <span class="mon-panel__sub">{{ $t('ui.notifications.settings.rules_sub') }}</span>
             </header>
             <ul class="mon-settings__list">
               <li v-for="item in rules" :key="item.id">
                 <div>
                   <span class="mon-settings-table__name">{{ item.name }} <span v-if="item.builtIn" class="mon-tag">{{ $t('ui.notifications.settings.builtin') }}</span></span>
                   <span class="mon-settings-table__hint">
-                    {{ $t('ui.notifications.settings.rule_meta', { severity: severityLabel(item.minimumSeverity), channels: item.channelIds.length, ack: item.acknowledgeAfterSeconds, retry: item.retryIntervalSeconds }) }}
+                    {{ $t('ui.notifications.settings.rule_meta', { severity: severityLabel(item.minimumSeverity), channels: item.channelIds.length, ack: waitText(item.acknowledgeAfterSeconds), retry: waitText(item.retryIntervalSeconds) }) }}
                   </span>
                   <span class="mon-settings-table__hint mono">
-                    {{ $t('ui.notifications.settings.rule_recipients', { recipients: item.recipientIds.length ? item.recipientIds.join(', ') : $t('ui.notifications.settings.all_identities') }) }}
+                    {{ $t('ui.notifications.settings.rule_recipients', { recipients: item.recipientIds.length ? item.recipientIds.map(recipientLabel).join(', ') : $t('ui.notifications.settings.all_identities') }) }}
                   </span>
                 </div>
                 <button type="button" class="text-button" :disabled="!canEdit" @click="editRule(item)">{{ $t('ui.alerts.action.edit') }}</button>
               </li>
             </ul>
-            <p v-if="!rules.length" class="empty-state">{{ $t('ui.notifications.settings.rules_empty') }}</p>
+            <p v-if="!rules.length && !errorFromApi" class="empty-state">{{ $t('ui.notifications.settings.rules_empty') }}</p>
           </div>
 
           <form class="mon-panel mon-rule-form" @submit.prevent="saveRule">
@@ -1234,15 +1543,16 @@
                 </span>
               </label>
             </div>
-            <label class="field">
-              <span class="field__label">{{ $t('ui.notifications.settings.field.recipients') }}</span>
-              <input v-model="rule.recipientIds" type="text" list="notification-recipients" maxlength="400" :disabled="!canEdit"
-                     :placeholder="$t('ui.notifications.settings.placeholder.recipients')">
-              <datalist id="notification-recipients">
-                <option v-for="recipient in recipients" :key="recipient.id" :value="recipient.id">{{ recipient.label }}</option>
-              </datalist>
+            <fieldset class="field">
+              <legend class="field__label">{{ $t('ui.notifications.settings.field.recipients') }}</legend>
+              <div class="mon-toggle-group">
+                <label v-for="recipient in recipients" :key="'rule-recipient-' + recipient.id" class="mon-toggle">
+                  <input type="checkbox" :checked="recipientSelected(rule.recipientIds, recipient.id)" :disabled="!canEdit" @change="toggleRecipient('recipientIds', recipient.id)">
+                  <span>{{ recipient.label }}</span>
+                </label>
+              </div>
               <span class="field__hint">{{ $t('ui.notifications.settings.hint.recipients') }}</span>
-            </label>
+            </fieldset>
             <fieldset class="field">
               <legend class="field__label">{{ $t('ui.notifications.settings.channels_legend') }}</legend>
               <div class="mon-toggle-group">
@@ -1252,11 +1562,15 @@
                 </label>
               </div>
             </fieldset>
-            <label class="field">
-              <span class="field__label">{{ $t('ui.notifications.settings.field.escalation') }}</span>
-              <input v-model="rule.escalationRecipientIds" type="text" list="notification-recipients" maxlength="400" :disabled="!canEdit"
-                     :placeholder="$t('ui.notifications.settings.placeholder.escalation')">
-            </label>
+            <fieldset class="field">
+              <legend class="field__label">{{ $t('ui.notifications.settings.field.escalation') }}</legend>
+              <div class="mon-toggle-group">
+                <label v-for="recipient in recipients" :key="'rule-escalation-' + recipient.id" class="mon-toggle">
+                  <input type="checkbox" :checked="recipientSelected(rule.escalationRecipientIds, recipient.id)" :disabled="!canEdit || !rule.escalateAfterSeconds" @change="toggleRecipient('escalationRecipientIds', recipient.id)">
+                  <span>{{ recipient.label }}</span>
+                </label>
+              </div>
+            </fieldset>
             <label class="field">
               <span class="field__label">
                 <input v-model="rule.scheduleEnabled" type="checkbox" :disabled="!canEdit"> {{ $t('ui.notifications.settings.field.schedule') }}
@@ -1265,15 +1579,27 @@
             <div v-if="rule.scheduleEnabled" class="mon-window-form__times">
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.timezone') }}</span>
-                <input v-model="rule.timezone" type="text" maxlength="64" :disabled="!canEdit">
+                <span class="select-field">
+                  <select v-model="rule.timezone" :disabled="!canEdit">
+                    <option v-for="zone in timezones" :key="zone.id" :value="zone.id">{{ zone.label }}</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.start') }}</span>
-                <input v-model="rule.start" type="time" :disabled="!canEdit">
+                <span class="select-field">
+                  <select v-model="rule.start" :disabled="!canEdit">
+                    <option v-for="slot in shiftChoices(rule.start)" :key="'rule-start-' + slot" :value="slot">{{ slot }}</option>
+                  </select>
+                </span>
               </label>
               <label class="field">
                 <span class="field__label">{{ $t('ui.alerts.field.end') }}</span>
-                <input v-model="rule.end" type="time" :disabled="!canEdit">
+                <span class="select-field">
+                  <select v-model="rule.end" :disabled="!canEdit">
+                    <option v-for="slot in shiftChoices(rule.end)" :key="'rule-end-' + slot" :value="slot">{{ slot }}</option>
+                  </select>
+                </span>
               </label>
             </div>
             <div class="form-grid--two">

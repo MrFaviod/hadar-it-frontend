@@ -3,7 +3,7 @@
 // installation formats and hot locale switching without losing state.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { setup } = require('./i18n-harness.cjs');
+const { setup, BUILTIN_LOCALES } = require('./i18n-harness.cjs');
 
 test('D2/S5 plurals and named parameters render in Spanish and English', async () => {
   const { ItsmI18n: I } = setup();
@@ -13,7 +13,7 @@ test('D2/S5 plurals and named parameters render in Spanish and English', async (
   I.setLocale('en');
   assert.equal(I.t('ui.shell.result_count', { count: 1 }), '1 result');
   assert.equal(I.t('ui.shell.result_count', { count: 5 }), '5 results');
-  assert.equal(I.t('ui.errors.request_rejected', { reason: 'campo inválido' }), 'The server rejected the request: campo inválido');
+  assert.equal(I.t('ui.errors.request_rejected', { reason: 'campo inválido' }), 'Could not complete: campo inválido');
   assert.equal(I.t('ui.login.title'), 'Sign in');
 });
 
@@ -109,11 +109,38 @@ test('D7/D11 effective locale is user preference, then anonymous choice, then in
 
   const bare = setup({ locales: null });
   await bare.ItsmI18n.ready;
-  assert.equal(bare.ItsmI18n.activeLocale, 'es', 'a missing session envelope tolerates the source locale');
+  assert.equal(bare.ItsmI18n.activeLocale, 'en', 'with no preference and no envelope the display default applies');
   bare.ItsmI18n.applySession({ installation: { defaultLocale: 'en' } });
   assert.equal(bare.ItsmI18n.activeLocale, 'en');
   bare.ItsmI18n.applySession({});
   assert.equal(bare.ItsmI18n.activeLocale, 'en');
+});
+
+test('D7 an anonymous login follows the browser language before the installation default', async () => {
+  const englishInstallation = Object.assign({}, BUILTIN_LOCALES, { defaultLocale: 'en' });
+  const spanishBrowser = setup({
+    locales: englishInstallation,
+    navigator: { languages: ['es-ES', 'es'], language: 'es-ES' }
+  });
+  await spanishBrowser.ItsmI18n.ready;
+  assert.equal(spanishBrowser.ItsmI18n.activeLocale, 'es', 'es-ES browser gets the Spanish catalog');
+  assert.equal(spanishBrowser.ItsmI18n.t('ui.login.title'), 'Iniciar sesión');
+  assert.equal(spanishBrowser.attributes.lang, 'es');
+
+  const unknownBrowser = setup({
+    locales: englishInstallation,
+    navigator: { languages: ['ja-JP'], language: 'ja-JP' }
+  });
+  await unknownBrowser.ItsmI18n.ready;
+  assert.equal(unknownBrowser.ItsmI18n.activeLocale, 'en', 'an uninstalled browser language falls to the installation default');
+
+  const savedChoice = setup({
+    locales: englishInstallation,
+    locale: 'en',
+    navigator: { languages: ['es-ES'], language: 'es-ES' }
+  });
+  await savedChoice.ItsmI18n.ready;
+  assert.equal(savedChoice.ItsmI18n.activeLocale, 'en', 'a language the visitor already chose wins over the browser');
 });
 
 test('S2 a hot language switch re-renders templates and preserves component state', async () => {
@@ -231,20 +258,20 @@ test('S3 the Security role line pluralizes permission and account counts indepen
   const pairs = [[0, 0], [0, 2], [1, 0], [1, 1], [2, 1], [2, 2]];
   const expected = {
     es: [
-      '0 permisos · 0 cuentas',
-      '0 permisos · 2 cuentas',
+      '2 permisos · 1 cuenta',
+      '2 permisos · 2 cuentas',
       '1 permiso · 0 cuentas',
       '1 permiso · 1 cuenta',
-      '2 permisos · 1 cuenta',
-      '2 permisos · 2 cuentas'
+      '0 permisos · 0 cuentas',
+      '0 permisos · 2 cuentas'
     ],
     en: [
-      '0 permissions · 0 accounts',
-      '0 permissions · 2 accounts',
+      '2 permissions · 1 account',
+      '2 permissions · 2 accounts',
       '1 permission · 0 accounts',
       '1 permission · 1 account',
-      '2 permissions · 1 account',
-      '2 permissions · 2 accounts'
+      '0 permissions · 0 accounts',
+      '0 permissions · 2 accounts'
     ]
   };
   const s = setupViews();

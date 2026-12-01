@@ -1,0 +1,8 @@
+.detail-copy .copy-button--label{width:auto;height:44px;padding:0 14px;gap:8px;font:600 12px var(--font-body)}
+.detail-copy .mono{min-width:0;overflow-wrap:break-word;word-break:normal;white-space:normal}
+.detail-copy .copy-button{margin-left:auto}
+/* La ficha se opera con el dedo en tablet y teléfono: encabezado, copiado y
+ * acciones de relación mantienen el área táctil mínima sin agrandar el icono. */
+.detail-page .btn,.detail-page .quick-action,.detail-page .copy-button,.detail-page .text-button{min-height:44px}
+.detail-page .breadcrumbs a{display:inline-flex;align-items:center;min-height:44px}
+.detail-page .copy-button{min-width:44px}

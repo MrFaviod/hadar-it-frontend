@@ -98,6 +98,11 @@
       loading() {
         return !!(this.work && this.work.loading) || !this.app.maintenanceAvailable;
       },
+      // A failed read is not an empty card: the error replaces every count and
+      // every "no hay…" note until the person asks for the data again.
+      panelError() {
+        return !!(this.work && this.work.loaded && this.work.error);
+      },
       statusLabel() {
         if (!this.plan) return T('ui.maintenance.no_plan');
         if (this.plan.status === 'postponed') return T('ui.maintenance.plan_status.postponed');
@@ -114,7 +119,14 @@
       },
       nextLabel() {
         if (!this.schedule || !this.schedule.dueAt) return T('ui.maintenance.no_schedule');
-        return fmtDay(this.schedule.dueAt) + ' · ' + (helpers.relLabel ? helpers.relLabel(this.schedule.daysUntil) : '');
+        return helpers.relLabel ? helpers.relLabel(this.schedule.daysUntil) : '';
+      },
+      // The due date is the anchor plus the interval: the last completion when
+      // one exists, the day the plan started otherwise. Printing only "every 6
+      // months" left the reader to guess where the 28 may came from.
+      cycleAnchor() {
+        if (!this.plan) return '';
+        return this.plan.lastCompletedOn || this.plan.scheduledOn || '';
       }
     },
     watch: {
@@ -160,6 +172,9 @@
       },
       saved() {
         this.app.loadAssetMaintenanceWork(this.asset.id);
+      },
+      reload() {
+        this.app.loadAssetMaintenanceWork(this.asset.id);
       }
     },
     template: `
@@ -170,8 +185,8 @@
             <h2 id="maint-asset-title">{{ $t('ui.maintenance.title') }}</h2>
           </div>
           <div class="maint-asset-panel__actions">
-            <span class="maint-status" :class="'is-' + statusTone">{{ statusLabel }}</span>
-            <button v-if="canEdit" type="button" class="btn btn--ghost btn--small" data-od-id="asset-plan-edit" @click="dialogs.plan = true">
+            <span v-if="!panelError && !loading" class="maint-status" :class="'is-' + statusTone">{{ statusLabel }}</span>
+            <button v-if="canEdit && !panelError" type="button" class="btn btn--ghost btn--small" data-od-id="asset-plan-edit" @click="dialogs.plan = true">
               <app-icon name="sliders"></app-icon> {{ plan ? $t('ui.maintenance.panel.plan') : $t('ui.maintenance.panel.create_plan') }}
             </button>
             <button v-if="canEdit && !asset.retired" type="button" class="btn btn--secondary btn--small" data-od-id="asset-new-intervention" @click="dialogs.intervention = true">
@@ -180,20 +195,23 @@
           </div>
         </header>
 
-        <div v-if="loading && !work" class="cell-muted maint-aside-note">{{ $t('ui.maintenance.loading') }}</div>
-        <div v-else-if="work && work.error" class="form-alert" role="alert">{{ work.error }}</div>
-
+        <div v-if="loading && (!work || !work.loaded)" class="cell-muted maint-aside-note">{{ $t('ui.maintenance.loading') }}</div>
+        <div v-else-if="panelError" class="form-alert maint-asset-panel__error" role="alert">
+          <span>{{ work.error }}</span>
+          <button type="button" class="text-button" data-maint-panel-retry @click="reload">{{ $t('ui.common.retry') }}</button>
+        </div>
+        <template v-else>
         <div v-if="plan" class="maint-plan">
           <div class="maint-plan__summary">
             <div class="maint-plan-cell">
               <span class="maint-plan-cell__label">{{ $t('ui.maintenance.panel.plan') }}</span>
               <strong>{{ typeMeta ? typeMeta.label : $t('ui.maintenance.panel.preventive_plan') }}</strong>
-              <span class="maint-plan-cell__hint">{{ $t('ui.maintenance.panel.interval', { count: plan.intervalMonths }) }}</span>
+              <span class="maint-plan-cell__hint">{{ cycleAnchor ? $t('ui.maintenance.panel.interval_since', { count: plan.intervalMonths, date: fmtDay(cycleAnchor) }) : $t('ui.maintenance.panel.interval', { count: plan.intervalMonths }) }}</span>
             </div>
             <div class="maint-plan-cell">
               <span class="maint-plan-cell__label">{{ $t('ui.maintenance.panel.last_preventive') }}</span>
               <strong class="mono">{{ plan.lastCompletedOn ? fmtDay(plan.lastCompletedOn) : $t('ui.maintenance.no_record') }}</strong>
-              <span class="maint-plan-cell__hint">{{ $t('ui.maintenance.panel.completed_total', { count: completedInterventions.length }) }}</span>
+              <span v-if="completedInterventions.length" class="maint-plan-cell__hint">{{ $t('ui.maintenance.panel.completed_total', { count: completedInterventions.length }) }}</span>
             </div>
             <div class="maint-plan-cell maint-plan-cell--due">
               <span class="maint-plan-cell__label">{{ $t('ui.maintenance.panel.next_due') }}</span>
@@ -201,7 +219,7 @@
               <span class="maint-plan-cell__hint">{{ nextLabel }}</span>
             </div>
             <div class="maint-plan-cell">
-              <span class="maint-plan-cell__label">{{ $t('ui.maintenance.field.responsible') }}</span>
+              <span class="maint-plan-cell__label">{{ $t('ui.maintenance.panel.plan_responsible') }}</span>
               <strong>{{ plan.responsiblePersonId ? technicianLabel(plan.responsiblePersonId, plan.responsibleLabel) : $t('ui.maintenance.technical_team') }}</strong>
               <span class="maint-plan-cell__hint">{{ openInterventions.length ? $t('ui.maintenance.panel.open_work') : $t('ui.maintenance.panel.no_open_work') }}</span>
             </div>
@@ -230,14 +248,14 @@
 
         <div class="maint-asset-panel__lists">
           <div class="maint-asset-panel__list">
-            <h3>{{ $t('ui.maintenance.panel.open_interventions') }} <span class="mono">{{ openInterventions.length }}</span></h3>
+            <h3>{{ $t('ui.maintenance.panel.open_interventions') }} <span v-if="openInterventions.length" class="mono">{{ openInterventions.length }}</span></h3>
             <ul v-if="openInterventions.length" class="maint-mini-list">
               <li v-for="item in openInterventions.slice(0, 4)" :key="item.id" class="maint-mini-list__item" :data-asset-intervention="item.id">
                 <span class="maint-mini-list__icon"><app-icon :name="typeIcon(item)"></app-icon></span>
                 <div>
                   <strong>{{ item.title }}</strong>
-                  <span class="maint-mini-list__meta mono">{{ item.id }} · {{ fmtDay(item.occurredOn) }}</span>
-                  <span class="maint-mini-list__meta">{{ technicianLabel(item.technicianPersonId, item.technicianName) }} · {{ interventionStateMeta ? interventionStateMeta(item.status).label : item.status }}</span>
+                  <span class="maint-mini-list__meta mono">{{ fmtDay(item.occurredOn) }}</span>
+                  <span class="maint-mini-list__meta">{{ technicianLabel(item.technicianPersonId, item.technicianName) }}<template v-if="interventionStateMeta"> · {{ interventionStateMeta(item.status).label }}</template></span>
                 </div>
               </li>
             </ul>
@@ -245,13 +263,13 @@
           </div>
 
           <div class="maint-asset-panel__list">
-            <h3>{{ $t('ui.maintenance.panel.incidents') }} <span class="mono">{{ $t('ui.maintenance.incident.open_count', { count: openIncidents.length }) }}</span></h3>
-            <ul v-if="incidents.length" class="maint-mini-list">
-              <li v-for="item in incidents.slice(0, 4)" :key="item.id" class="maint-mini-list__item" :data-asset-incident="item.id">
+            <h3>{{ $t('ui.maintenance.panel.incidents') }} <span v-if="openIncidents.length" class="mono">{{ openIncidents.length }}</span></h3>
+            <ul v-if="openIncidents.length" class="maint-mini-list">
+              <li v-for="item in openIncidents.slice(0, 4)" :key="item.id" class="maint-mini-list__item" :data-asset-incident="item.id">
                 <span class="maint-mini-list__icon maint-mini-list__icon--alert"><app-icon name="alert"></app-icon></span>
                 <div>
                   <button type="button" class="maint-link maint-mini-list__title" @click="openIncident(item.id)">{{ item.title }}</button>
-                  <span class="maint-mini-list__meta mono">{{ item.id }} · {{ priorityMeta ? priorityMeta(item.priority).label : item.priority }} · {{ incidentStateMeta ? incidentStateMeta(item.status).label : item.status }}</span>
+                  <span class="maint-mini-list__meta mono"><template v-if="priorityMeta">{{ priorityMeta(item.priority).label }} · </template><template v-if="incidentStateMeta">{{ incidentStateMeta(item.status).label }}</template></span>
                   <span class="maint-mini-list__meta">{{ $t('ui.maintenance.incident.opened_on', { date: fmtDay(item.openedOn) }) }}</span>
                 </div>
               </li>
@@ -261,7 +279,7 @@
         </div>
 
         <div class="maint-asset-panel__list" data-od-id="asset-technical-history">
-          <h3>{{ $t('ui.maintenance.panel.history') }} <span class="mono">{{ history.length }}</span></h3>
+          <h3>{{ $t('ui.maintenance.panel.history') }} <span v-if="history.length" class="mono">{{ history.length }}</span></h3>
           <ol v-if="history.length" class="maint-timeline maint-timeline--compact">
             <li v-for="event in history" :key="event.id" class="maint-timeline__item">
               <span class="maint-timeline__dot"></span>
@@ -275,6 +293,7 @@
           <p v-else class="cell-muted maint-aside-note">{{ $t('ui.maintenance.panel.no_history') }}</p>
           <button v-if="work && work.history.items.length < work.history.total" type="button" class="text-button" data-maint-history-more @click="app.loadMoreAssetTechnicalHistory()">{{ $t('ui.maintenance.panel.load_more_history') }}</button>
         </div>
+        </template>
 
         <intervention-dialog :open="dialogs.intervention" :app="app" :asset-id="asset.id" :preset="{ assetId: asset.id, assetName: asset.name, assetQuickCode: asset.quickCode || asset.code || '', assetCategory: asset.category }" @close="dialogs.intervention = false" @saved="saved"></intervention-dialog>
         <plan-dialog :open="dialogs.plan" :app="app" :asset-id="asset.id" :preset="{ assetId: asset.id, assetName: asset.name, assetQuickCode: asset.quickCode || asset.code || '', assetCategory: asset.category }" @close="dialogs.plan = false" @saved="saved"></plan-dialog>
@@ -294,6 +313,7 @@
         templateTasks: '',
         templateError: '',
         notice: '',
+        typesOpen: false,
         prefDraft: null,
         responsible: null,
         personQuery: '',
@@ -313,27 +333,23 @@
         return this.app.maintenanceApi ? this.app.maintenanceApi.templates : null;
       },
       templates() {
-        return (this.templatesPage ? this.templatesPage.items : []).slice().sort((a, b) => compareText(a.category, b.category, { sensitivity: 'variant' }));
+        // Ordered by what the row shows: the category name, not its identifier.
+        return (this.templatesPage ? this.templatesPage.items : [])
+          .slice()
+          .sort((a, b) => compareText(this.categoryLabel(a.category), this.categoryLabel(b.category), { sensitivity: 'variant' }));
       },
       types() {
         return this.maintenance.types || [];
       },
       categories() {
-        return this.app.categories || [];
+        const server = this.app.inventoryConfigCategories ? this.app.inventoryConfigCategories() : [];
+        return server && server.length ? server : (this.app.categories || []);
       },
       canEdit() {
         return this.app.can('config.general');
       },
       canRead() {
         return this.app.can('assets.view');
-      },
-      typeCounts() {
-        const counts = {};
-        (this.app.maintenanceInterventions || []).forEach((item) => {
-          const type = Engine.typeMeta(item.type).id;
-          counts[type] = (counts[type] || 0) + 1;
-        });
-        return counts;
       },
       prefs() {
         return this.maintenance.prefs || Data.PREFS;
@@ -353,15 +369,24 @@
     },
     methods: {
       categoryLabel(id) {
-        const category = this.categories.find((item) => item.id === id);
-        return category ? category.label : id;
+        const key = String(id || '');
+        if (!key) return '';
+        const category = this.categories.find((item) => item.id === key);
+        // The stored labels come from the seed and some are English
+        // ("Notebooks", "Routers"); the catalogue already knows their Spanish
+        // name, and an unknown label stays as stored instead of disappearing.
+        const label = category && category.label ? category.label : '';
+        if (!label) return '';
+        return this.app && typeof this.app.catalogCategoryName === 'function'
+          ? this.app.catalogCategoryName(label)
+          : label;
       },
       typeLabel(id) {
         return Engine.typeMeta(id).label;
       },
       responsibleName() {
         if (!this.responsible) return '';
-        return this.responsible.label || this.responsible.name || this.responsible.id;
+        return this.responsible.label || this.responsible.name || '';
       },
       searchPeople() {
         const query = this.personQuery.trim();
@@ -402,7 +427,7 @@
           this.templateForm = Object.assign({}, template);
           this.templateTasks = (template.tasks || []).join('\n');
           this.responsible = template.responsiblePersonId
-            ? { id: template.responsiblePersonId, label: template.responsibleLabel || template.responsiblePersonId }
+            ? { id: template.responsiblePersonId, label: template.responsibleLabel || Engine.personName(this.app.people, template.responsiblePersonId) || '' }
             : null;
         } else {
           this.templateForm = {
@@ -472,7 +497,12 @@
         this.app.showToast(T('ui.maintenance.settings.toast_deleted'));
       },
       savePrefs() {
-        this.app.maintenanceApi.prefs = Object.assign({}, this.prefDraft);
+        const prefs = Object.assign({}, this.prefDraft);
+        this.app.maintenanceApi.prefs = prefs;
+        // Same key maintenance-api reads at boot, so the section opens the same
+        // way in the next session instead of only in this tab.
+        const store = window.AssetStore;
+        if (store && store.writeJSON) store.writeJSON(window.localStorage, 'asset-manager.maintenance-prefs', prefs);
         this.app.showToast(T('ui.maintenance.settings.prefs_saved'));
       },
       resetPrefs() {
@@ -486,9 +516,7 @@
           <div>
             <p class="eyebrow">{{ $t('ui.maintenance.eyebrow') }}</p>
             <h2 id="config-maint-title">{{ $t('ui.maintenance.title') }}</h2>
-            <p class="config-section__lead">{{ $t('ui.maintenance.settings.lead') }}</p>
           </div>
-          <span class="chip chip--muted">{{ $t('ui.maintenance.settings.summary', { templates: templates.length, types: types.length }) }}</span>
         </header>
 
         <div v-if="!canRead" class="config-lock">
@@ -512,14 +540,13 @@
 
           <div class="maint-config-table">
             <div class="maint-config-table__head">
-              <span>{{ $t('ui.maintenance.settings.col_template') }}</span><span>{{ $t('ui.maintenance.field.category') }}</span><span>{{ $t('ui.maintenance.settings.col_interval') }}</span><span>{{ $t('ui.maintenance.settings.col_state') }}</span><span></span>
+              <span>{{ $t('ui.maintenance.field.category') }}</span><span>{{ $t('ui.maintenance.settings.col_tasks') }}</span><span>{{ $t('ui.maintenance.settings.col_interval') }}</span><span>{{ $t('ui.maintenance.settings.col_state') }}</span><span></span>
             </div>
             <div v-for="template in templates" :key="template.id" class="maint-config-table__row" :class="{ 'is-inactive': !template.active }" :data-maint-template="template.id">
               <div class="maint-config-table__cell maint-config-table__cell--main">
-                <strong>{{ template.typeLabel || typeLabel(template.maintenanceType) }}</strong>
-                <span class="cell-muted">{{ $t('ui.maintenance.settings.tasks_count', { count: (template.tasks || []).length }) }}</span>
+                <strong>{{ categoryLabel(template.category) || $t('ui.maintenance.settings.no_category') }}</strong>
               </div>
-              <div class="maint-config-table__cell">{{ categoryLabel(template.category) }}</div>
+              <div class="maint-config-table__cell mono">{{ $t('ui.maintenance.settings.tasks_count', { count: (template.tasks || []).length }) }}</div>
               <div class="maint-config-table__cell mono">{{ $t('ui.maintenance.settings.months', { count: template.intervalMonths }) }}</div>
               <div class="maint-config-table__cell">
                 <span class="maint-status" :class="template.active ? 'is-scheduled' : 'is-paused'">{{ template.active ? $t('ui.maintenance.settings.active') : $t('ui.maintenance.settings.inactive') }}</span>
@@ -588,13 +615,13 @@
               <h3 id="maint-types-title">{{ $t('ui.maintenance.settings.types_title') }}</h3>
               <p>{{ $t('ui.maintenance.settings.types_lead') }}</p>
             </div>
+            <button type="button" class="text-button text-button--quiet" :aria-expanded="typesOpen ? 'true' : 'false'" data-maint-types-toggle @click="typesOpen = !typesOpen">{{ typesOpen ? $t('ui.maintenance.settings.types_hide') : $t('ui.maintenance.settings.types_show', { count: types.length }) }}</button>
           </header>
-          <div class="maint-config-table maint-config-table--types">
-            <div class="maint-config-table__head"><span>{{ $t('ui.maintenance.field.type') }}</span><span>{{ $t('ui.maintenance.settings.col_usage') }}</span><span>{{ $t('ui.maintenance.settings.col_effect') }}</span></div>
+          <div v-if="typesOpen" class="maint-config-table maint-config-table--types">
+            <div class="maint-config-table__head"><span>{{ $t('ui.maintenance.field.type') }}</span><span>{{ $t('ui.maintenance.settings.col_effect') }}</span><span></span></div>
             <div v-for="type in types" :key="type.id" class="maint-config-table__row">
               <div class="maint-config-table__cell maint-config-table__cell--main"><strong><app-icon :name="type.icon"></app-icon> {{ type.label }}</strong><span class="cell-muted">{{ type.hint || $t('ui.maintenance.no_description') }}</span></div>
-              <div class="maint-config-table__cell mono">{{ $t('ui.maintenance.settings.interventions_count', { count: typeCounts[type.id] || 0 }) }}</div>
-              <div class="maint-config-table__cell"><span class="maint-badge" :class="type.resetsPreventive ? 'is-ok' : 'is-neutral'">{{ type.resetsPreventive ? $t('ui.maintenance.settings.resets') : $t('ui.maintenance.settings.no_reset') }}</span></div>
+              <div class="maint-config-table__cell" style="grid-column: span 2"><span class="maint-badge" :class="type.resetsPreventive ? 'is-ok' : 'is-neutral'">{{ type.resetsPreventive ? $t('ui.maintenance.settings.resets') : $t('ui.maintenance.settings.no_reset') }}</span></div>
             </div>
           </div>
         </section>
@@ -603,7 +630,6 @@
           <header class="maint-settings-block__head">
             <div>
               <h3 id="maint-prefs-title">{{ $t('ui.maintenance.settings.prefs_title') }}</h3>
-              <p>{{ $t('ui.maintenance.settings.prefs_lead') }}</p>
             </div>
           </header>
           <div class="form-grid form-grid--two">
@@ -614,13 +640,9 @@
                   <option value="agenda">{{ $t('ui.maintenance.settings.view_agenda') }}</option>
                   <option value="interventions">{{ $t('ui.maintenance.settings.view_interventions') }}</option>
                   <option value="incidents">{{ $t('ui.maintenance.settings.view_incidents') }}</option>
-                  <option value="alerts">{{ $t('ui.maintenance.settings.view_alerts') }}</option>
                 </select>
+                <app-icon name="chevron-down"></app-icon>
               </span>
-            </label>
-            <label class="maint-switch">
-              <input v-model="prefDraft.showCompleted" type="checkbox">
-              <span><strong>{{ $t('ui.maintenance.settings.show_completed') }}</strong><small>{{ $t('ui.maintenance.settings.show_completed_hint') }}</small></span>
             </label>
           </div>
           <footer class="maint-config-form__foot">

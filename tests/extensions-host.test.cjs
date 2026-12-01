@@ -87,7 +87,7 @@ function sync(host, items) {
 test('discovery rejects an incompatible SDK and never creates a module script', () => {
   const host = createHost();
   assert.equal(host.service.sync(host.app, { sdkVersion: 1, items: [item()] }), false);
-  assert.match(host.app.extensions.error, /SDK incompatible/);
+  assert.match(host.app.extensions.error, /no puede cargar extensiones/);
   assert.equal(host.app.extensions.items.length, 0);
 
   assert.equal(sync(host), true);
@@ -114,11 +114,11 @@ test('a declarative module cannot publish code and an isolated view needs a sand
   const host = createHost();
   const withEntry = item({ manifest: manifest({ frontend: Object.assign(manifest().frontend, { entry: 'frontend.js' }) }) });
   sync(host, [withEntry]);
-  assert.match(host.app.extensions.items[0].invalid, /no puede publicar código de frontend/);
+  assert.match(host.app.extensions.items[0].invalid, /no puede incluir código propio/);
 
   const isolatedDeclarative = item({ manifest: manifest({ frontend: { pages: [{ id: 'x', label: 'X', permission: READ, view: { isolated: { component: 'DemoPanel' } } }] } }) });
   sync(host, [isolatedDeclarative]);
-  assert.match(host.app.extensions.items[0].invalid, /runtime "sandboxed"/);
+  assert.match(host.app.extensions.items[0].invalid, /no está permitida para la extensión/);
 
   const sandboxed = item({
     manifest: manifest({ runtime: 'sandboxed', frontend: { pages: [{ id: 'x', label: 'X', permission: READ, view: { isolated: { component: 'DemoPanel' } } }] } }),
@@ -132,9 +132,9 @@ test('a declarative module cannot publish code and an isolated view needs a sand
 test('an unknown capability or another storage engine invalidates the manifest', () => {
   const host = createHost();
   sync(host, [item({ manifest: manifest({ capabilities: ['core_sql'] }) })]);
-  assert.match(host.app.extensions.items[0].invalid, /capacidad/);
+  assert.match(host.app.extensions.items[0].invalid, /algo que la aplicación no reconoce/);
   sync(host, [item({ manifest: manifest({ storage: { engine: 'postgres' } }) })]);
-  assert.match(host.app.extensions.items[0].invalid, /SQLite/);
+  assert.match(host.app.extensions.items[0].invalid, /almacenamiento no admitido/);
 });
 
 test('the SDK invokes only declared operations with plain-object arguments and the caller permission', async () => {

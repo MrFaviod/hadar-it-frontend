@@ -358,6 +358,15 @@
         fallback();
       }
     },
+    // The sidebar numbers belong to the shell, not to whichever view happens to
+    // be open: one read per family at session start keeps every badge equal to
+    // its view, instead of a count that pops in only after visiting the route.
+    loadShellBadgeCounts() {
+      if (!this.authenticated) return;
+      if (this.monitoringAvailable && this.monitoringApi && !this.monitoringApi.alertCounts.loaded) this.loadMonitoringAlertCounts();
+      if (this.maintenanceAvailable && this.maintenanceApi && !this.maintenanceApi.overview.loaded) this.loadMaintenanceOverview();
+      if (this.organizationAvailable && this.organizationAvailable('people.view') && !this.organization.peopleTotals.loaded) this.loadOrganizationPeopleTotals();
+    },
     updateDocumentTitle() {
       const appName = this.appName || tr('ui.shell.brand');
       // Document titles are composed from catalog entries; no page name is a literal.
@@ -478,6 +487,16 @@
         this.assetConfigErrors.general = (error && error.message) || tr('ui.asset.config.error_save');
         return false;
       }
+    },
+    anydeskUri(asset) {
+      if (!asset || asset.category !== 'computadoras' || !asset.anydeskId) return '';
+      return 'anydesk:' + String(asset.anydeskId);
+    },
+    openAnyDesk(asset) {
+      if (!this.can('assets.remote')) return;
+      const uri = this.anydeskUri(asset);
+      if (!uri) return;
+      window.location.href = uri;
     },
     openRemote(asset, kind) {
       if (!asset) return;

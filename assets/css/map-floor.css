@@ -654,6 +654,11 @@ html[data-theme="dark"] .floor-noplan {
   white-space: nowrap;
 }
 
+.map-per-site__row--static {
+  cursor: default;
+  color: var(--muted);
+}
+
 .map-per-site__bar {
   height: 6px;
   border-radius: var(--radius-pill);

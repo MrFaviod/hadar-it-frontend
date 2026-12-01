@@ -290,6 +290,6 @@ test('retired and unloaded assets stay out of the previewed targets', async (t) 
   assert.equal(view.rows[1].skipped, true);
   assert.match(view.rows[1].skipReason, /dado de baja/);
   assert.equal(view.rows[2].skipped, true);
-  assert.match(view.rows[2].skipReason, /página cargada del inventario/);
+  assert.match(view.rows[2].skipReason, /No está en la página cargada/);
   assert.deepEqual(plain(view.counts), { applied: 1, unchanged: 0, skipped: 2 });
 });

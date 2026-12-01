@@ -615,11 +615,37 @@ test('a discovery failure on another engine is visible without replacing the sav
   await surface.settle();
 
   assert.equal(surface.vm.agentPreference.instanceId, 'pydantic-built-in');
-  assert.deepEqual(surface.vm.agentDiscoveryErrors.map((failure) => failure.error), ['engine authentication failed']);
+  assert.deepEqual(surface.vm.agentDiscoveryErrors.map((failure) => failure.error), ['No se pudieron consultar los asistentes.']);
   const text = vnodeText(surface.mount.root);
   assert.match(text, /OpenCode externo/);
-  assert.match(text, /engine authentication failed/);
+  assert.doesNotMatch(text, /engine authentication failed/);
   assert.doesNotMatch(text, /El servidor no anunció motores configurables/);
+});
+
+test('an unconfigured engine reports a human sentence and never repeats its name', async () => {
+  const payload = enginesPayload();
+  payload.instances.push({
+    id: 'pydantic-broken',
+    name: 'Pydantic AI',
+    engine: 'pydantic',
+    profile: 'itsm',
+    enabled: true,
+    capabilities: { streaming: true, cancel: true, tools: true, usage: true },
+    version: null,
+    models: [],
+    error: 'Pydantic AI: agent model is not configured'
+  });
+  const surface = sessionSurface({ engines: payload });
+  await surface.settle();
+
+  const failure = surface.vm.agentDiscoveryErrors.find((item) => item.id === 'pydantic-broken');
+  assert.ok(failure, 'the failing engine stays listed');
+  // A pydantic-backed instance never surfaces the library name as its label.
+  assert.ok(failure.label && failure.label !== 'Pydantic AI');
+  assert.doesNotMatch(failure.error, /not configured|Pydantic AI|engine model/i);
+  const text = vnodeText(surface.mount.root);
+  assert.doesNotMatch(text, /Pydantic AI · Pydantic AI/);
+  assert.doesNotMatch(text, /agent model is not configured/);
 });
 
 test('selecting an engine with no announced models keeps the choice and saves a null model', async () => {
@@ -643,9 +669,11 @@ test('selecting an engine with no announced models keeps the choice and saves a 
   assert.equal(surface.vm.agentPreference.instanceId, 'opencode-empty');
   assert.equal(surface.vm.agentPreference.model, '');
   assert.equal(surface.vm.agentModels.length, 0);
-  assert.match(surface.vm.agentSelectionNotice, /no anunció modelos/);
-  assert.deepEqual(surface.vm.agentDiscoveryErrors.map((failure) => failure.error), ['engine authentication failed']);
-  assert.match(vnodeText(surface.mount.root), /OpenCode sin modelos · OpenCode: engine authentication failed/);
+  assert.match(surface.vm.agentSelectionNotice, /no anuncia modelos/);
+  assert.deepEqual(surface.vm.agentDiscoveryErrors.map((failure) => failure.error), ['No se pudieron consultar los asistentes.']);
+  const rendered = vnodeText(surface.mount.root);
+  assert.match(rendered, /OpenCode sin modelos · OpenCode:/);
+  assert.doesNotMatch(rendered, /engine authentication failed/);
   assert.equal(surface.vm.sessionId, '');
 });
 
@@ -690,7 +718,7 @@ test('the rendered provider selector keeps a chosen engine with no models', asyn
   assert.deepEqual(saved.body, { instanceId: 'opencode-empty', model: null });
   assert.equal(surface.vm.agentPreference.instanceId, 'opencode-empty');
   assert.equal(surface.vm.agentPreference.model, '');
-  assert.match(surface.vm.agentSelectionNotice, /no anunció modelos/);
+  assert.match(surface.vm.agentSelectionNotice, /no anuncia modelos/);
 });
 
 test('changing model reuses the internal session and patches the selected model', async () => {
@@ -896,7 +924,7 @@ test('a failed engine discovery never falls back to legacy chat', async () => {
   assert.equal(surface.vm.agentEnginesAvailable, true);
   surface.vm.draft = 'Hola';
   assert.equal(await surface.vm.send(), false);
-  assert.match(surface.vm.error, /No hay un motor habilitado/i);
+  assert.match(surface.vm.error, /No hay ningún asistente habilitado/i);
   assert.equal(surface.calls.some((call) => call.path === '/agent/chat'), false);
 });
 
@@ -910,7 +938,7 @@ test('a successful engine endpoint with no instances never falls back to legacy 
   assert.equal(surface.vm.canSend, false);
   surface.vm.draft = 'Hola';
   assert.equal(await surface.vm.send(), false);
-  assert.match(surface.vm.error, /No hay un motor habilitado/i);
+  assert.match(surface.vm.error, /No hay ningún asistente habilitado/i);
   assert.equal(surface.calls.some((call) => call.path === '/agent/chat'), false);
 });
 
@@ -927,7 +955,7 @@ test('a successful engine endpoint with no enabled instance never falls back to 
   assert.equal(surface.vm.canSend, false);
   surface.vm.draft = 'Hola';
   assert.equal(await surface.vm.send(), false);
-  assert.match(surface.vm.error, /No hay un motor habilitado/i);
+  assert.match(surface.vm.error, /No hay ningún asistente habilitado/i);
   assert.equal(surface.calls.some((call) => call.path === '/agent/chat'), false);
 });
 
@@ -1731,7 +1759,7 @@ test('an asset attachment without a server size is never selected or counted as 
   await surface.settle();
 
   assert.equal(vm.selectedAssetAttachmentIds.length, 0);
-  assert.match(vm.attachmentError, /no informó el tamaño/i);
+  assert.match(vm.attachmentError, /No se pudo verificar el tamaño/i);
   assert.equal(vm.canSend, false, 'an unverifiable attachment cannot become the only content');
   assert.match(vnodeText(surface.mount.root), /Tamaño no informado/);
 });
@@ -1795,73 +1823,102 @@ test('a rejected pending attachment deletion keeps the row and reports the serve
   assert.match(vm.attachmentError, /en uso/i);
 });
 
-/* --- Entradas: píldora de la barra y botón flotante --- */
+/* --- Entrada: píldora de la barra --- */
 
-test('the floating chat button renders with its own accessible contract', async () => {
+test('the top-bar entry is the only chat entry', async () => {
   const surface = sessionSurface({ route: { name: 'panel' } });
   await surface.settle();
-
-  const fab = findById(surface.mount.root, 'conversation-fab');
-  assert.ok(fab, 'conversation-fab is rendered');
-  assert.equal(fab.tag, 'button');
-  assert.equal(fab.props.type, 'button');
-  assert.equal(fab.props['aria-controls'], 'conversation-surface');
-  assert.equal(fab.props['aria-expanded'], false);
-  assert.equal(typeof fab.props['aria-label'], 'string');
-  assert.ok(fab.props['aria-label'].length > 0, 'the button is labelled');
-  assert.equal(fab.props.hidden, false, 'it starts visible');
-  assert.match(String(fab.props.class), /conversation-fab/);
 
   const opener = findById(surface.mount.root, 'conversation-opener');
-  assert.ok(opener, 'the top-bar entry stays');
+  assert.ok(opener, 'the top-bar entry is rendered');
+  assert.equal(opener.tag, 'button');
   assert.equal(opener.props['aria-controls'], 'conversation-surface');
-  surface.mount.unmount();
-});
+  assert.equal(opener.props['aria-expanded'], false);
+  assert.equal(typeof opener.props['aria-label'], 'string');
+  assert.ok(opener.props['aria-label'].length > 0, 'the entry is labelled');
+  assert.equal(findById(surface.mount.root, 'conversation-fab'), null,
+    'no floating duplicate paints over the page');
 
-test('the floating chat button is withdrawn on the full route and over canvases', async () => {
-  const full = sessionSurface();
-  await full.settle();
-  assert.equal(findById(full.mount.root, 'conversation-fab'), null, 'the full surface draws no floating entry');
-  full.mount.unmount();
-
-  const surface = sessionSurface({ route: { name: 'panel' } });
-  await surface.settle();
-  for (const name of ['graph', 'map']) {
+  for (const name of ['graph', 'map', 'inventory']) {
     surface.app.route = { name, assetId: null, personId: null, section: null };
     await surface.settle();
-    assert.equal(findById(surface.mount.root, 'conversation-fab'), null, name + ' keeps its canvas clear');
-    assert.ok(findById(surface.mount.root, 'conversation-opener'), 'the top-bar entry still works on ' + name);
+    assert.ok(findById(surface.mount.root, 'conversation-opener'), 'the top-bar entry stays on ' + name);
   }
+  surface.mount.unmount();
 
-  surface.app.route = { name: 'inventory' };
+  const full = sessionSurface();
+  await full.settle();
+  assert.equal(findById(full.mount.root, 'conversation-opener'), null, 'the full surface draws no entry');
+  full.mount.unmount();
+});
+
+test('empty-state suggestions name the topic and what the answer returns', async () => {
+  const surface = sessionSurface();
   await surface.settle();
-  assert.ok(findById(surface.mount.root, 'conversation-fab'), 'any other module keeps the floating entry');
+
+  const buttons = [];
+  (function walk(node) {
+    if (!node || typeof node !== 'object') return;
+    const klass = node.props && node.props.class;
+    if (typeof klass === 'string' && klass.split(/\s+/).indexOf('conversation__suggestion') >= 0) buttons.push(node);
+    for (const child of node.children || []) walk(child);
+  })(surface.mount.root);
+
+  assert.equal(buttons.length, 3, 'three suggestions on an empty conversation');
+  for (const button of buttons) {
+    const spans = (button.children || []).filter(child => child && child.props && child.props.class);
+    const title = spans.find(child => String(child.props.class).indexOf('conversation__suggestion-title') >= 0);
+    const detail = spans.find(child => String(child.props.class).indexOf('conversation__suggestion-detail') >= 0);
+    assert.ok(title && String(title.text || '').trim(), 'the suggestion has a short title');
+    assert.ok(detail && String(detail.text || '').trim(), 'the suggestion says what the answer returns');
+  }
   surface.mount.unmount();
 });
 
-test('the floating chat button hides while its panel is open and Escape returns focus to it', async () => {
+test('a chat with no model is a setup state with examples, not dead controls', async () => {
+  const engines = enginesPayload({ preference: { instanceId: '', model: '' } });
+  engines.instances = engines.instances.map(instance => Object.assign({}, instance, { models: [], defaultModel: '' }));
+  const surface = sessionSurface({ engines });
+  await surface.settle();
+
+  const setup = findById(surface.mount.root, 'conversation-setup');
+  assert.ok(setup, 'the setup state is rendered inside the empty state');
+  assert.ok(String(vnodeText(setup)).trim().length > 0, 'the setup state says what is missing');
+  assert.doesNotMatch(vnodeText(setup), /Pydantic|pydantic/i,
+    'the internal engine name never reaches the person');
+  const input = findById(surface.mount.root, 'conversation-input');
+  assert.equal(input && input.props.disabled, true, 'the composer stays visibly unavailable');
+  assert.equal(findById(surface.mount.root, 'conversation-send'), null, 'no dead send control sits in the pill');
+
+  const examples = [];
+  (function walk(node) {
+    if (!node || typeof node !== 'object') return;
+    const klass = node.props && node.props.class;
+    if (typeof klass === 'string' && klass.split(/\s+/).indexOf('conversation__suggestion') >= 0) examples.push(node);
+    for (const child of node.children || []) walk(child);
+  })(surface.mount.root);
+  assert.equal(examples.length, 3, 'three examples still explain what the assistant answers');
+  assert.ok(examples.every(node => node.tag !== 'button'), 'examples are not dead buttons while no model is available');
+  surface.mount.unmount();
+});
+
+test('the panel closes with Escape and returns focus to the top-bar entry', async () => {
   const surface = sessionSurface({ route: { name: 'panel' } });
   await surface.settle();
 
-  const fab = findById(surface.mount.root, 'conversation-fab');
+  const opener = findById(surface.mount.root, 'conversation-opener');
   let focused = 0;
-  const fabElement = { id: 'conversation-fab', focus() { focused += 1; } };
-  await clickHandler(fab)({ currentTarget: fabElement });
+  const openerElement = { id: 'conversation-opener', focus() { focused += 1; } };
+  await clickHandler(opener)({ currentTarget: openerElement });
   await surface.settle();
 
   assert.equal(surface.vm.panelOpen, true);
-  assert.equal(surface.vm.panelAnchor, 'fab');
-  assert.equal(findById(surface.mount.root, 'conversation-fab').props.hidden, true, 'the button gives way to its panel');
-  const section = findById(surface.mount.root, 'conversation-surface');
-  assert.match(String(section.props.class), /conversation--from-fab/);
 
   surface.listeners.get('keydown')({ key: 'Escape', preventDefault() {} });
   await surface.settle();
 
   assert.equal(surface.vm.panelOpen, false);
-  assert.equal(focused, 1, 'Escape returns focus to the floating button that opened the panel');
-  assert.equal(findById(surface.mount.root, 'conversation-fab').props.hidden, false);
-  assert.doesNotMatch(String(findById(surface.mount.root, 'conversation-surface').props.class), /conversation--from-fab/);
+  assert.equal(focused, 1, 'Escape returns focus to the entry that opened the panel');
   surface.mount.unmount();
 });
 

@@ -17,6 +17,11 @@
       configurable: true,
       get: function () { return tr(key); }
     });
+    // The key survives a clone even when the getter was read before the catalog
+    // arrived; templates that can wait for the bundle bind this key through $t.
+    if (property === 'label' && !Object.prototype.hasOwnProperty.call(entry, 'labelKey')) {
+      Object.defineProperty(entry, 'labelKey', { enumerable: true, configurable: true, writable: true, value: key });
+    }
     return entry;
   }
 
@@ -100,13 +105,13 @@
     notebooks: {
       prefix: 'NB', get type() { return tr('ui.shell.device_notebook'); },
       quick: ['name', 'type', 'brand', 'model', 'site', 'locationId', 'assigneeId', 'ip'],
-      advanced: ['serial', 'cost', 'statusId', 'anydeskId', 'rmmAgentId', 'warranty'],
+      advanced: ['serial', 'cost', 'statusId', 'rmmAgentId', 'warranty'],
       tech: ['cpu', 'ram', 'storage', 'os', 'mac'], fov: false
     },
     servidores: {
       prefix: 'SRV', get type() { return tr('ui.shell.device_server'); },
       quick: ['name', 'type', 'brand', 'model', 'site', 'locationId', 'assigneeId', 'ip'],
-      advanced: ['serial', 'cost', 'statusId', 'anydeskId', 'rmmAgentId', 'warranty'],
+      advanced: ['serial', 'cost', 'statusId', 'rmmAgentId', 'warranty'],
       tech: ['cpu', 'ram', 'storage', 'os', 'rack', 'mac'], fov: false
     },
     impresoras: {
@@ -279,7 +284,7 @@
       }
       used.add(id);
       const tone = ['ok', 'warn', 'hold', 'down'].indexOf(item.tone) !== -1 ? item.tone : 'hold';
-      result.push({ id, label, tone, final: !!item.final });
+      result.push({ id, label, tone, final: !!item.final, labelKey: text(item.labelKey, '') });
     });
     if (!result.length) return clone(STATUS_SEED);
     return result;

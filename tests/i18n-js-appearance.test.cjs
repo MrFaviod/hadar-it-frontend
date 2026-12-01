@@ -84,10 +84,10 @@ test('appearance API failures follow the active locale', async () => {
   assert.equal(await captured(() => api.exportPreset(account)), 'Selecciona una apariencia para exportar.');
   spanish.AssetAccess = { request: respond({ active: 'broken' }) };
   assert.equal(await api.loadActive(account), null);
-  assert.equal(api.lastError(account), 'La apariencia activa no contiene un preset válido.');
+  assert.equal(api.lastError(account), 'La apariencia activa no tiene un preset válido.');
   spanish.AssetAccess = { request: respond({ previous: 'broken' }) };
   assert.equal(await api.loadActive(account), null);
-  assert.equal(api.lastError(account), 'La apariencia anterior no contiene un preset válido.');
+  assert.equal(api.lastError(account), 'La apariencia anterior no tiene un preset válido.');
   spanish.AssetAccess = { request: async () => { throw new Error(''); } };
   assert.equal(await api.loadActive(account), null);
   assert.equal(api.lastError(account), 'No se pudo cargar la apariencia activa.');

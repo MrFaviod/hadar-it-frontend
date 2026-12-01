@@ -22,9 +22,6 @@
   const MAX_ATTACHMENTS = 4;
   const MAX_ATTACHMENT_BYTES = 4 * 1024 * 1024;
   const MAX_SESSION_ATTACHMENTS = 20;
-  // Canvas routes own their own floating controls; the chat button never
-  // paints over them.
-  const CANVAS_ROUTES = ['graph', 'map'];
   const IMAGE_NAME_RE = /\.(png|jpe?g|webp|gif)$/i;
   const PDF_NAME_RE = /\.pdf$/i;
   const TEXT_NAME_RE = /\.(txt|csv)$/i;
@@ -225,7 +222,6 @@
         reconnecting: false,
         panelOpen: false,
         opener: null,
-        panelAnchor: '',
         lastModuleRoute: { name: 'panel' },
         savedSessions: [],
         sessionsLoading: false,
@@ -340,11 +336,12 @@
         return this.busy || this.selecting || this.resuming || this.sessionRunning ||
           this.hasPendingAttachments || !this.chatProviderChoices.length;
       },
-      // The configuration action stays honest: the IA section is the existing
-      // route that owns provider installation, not a new chat setting surface.
+      // The configuration action stays honest: only a role that can install
+      // providers is sent there. Sending a read-only visitor to a section that
+      // refuses them would be a dead end dressed as a fix.
       canConfigureChat() {
         if (!this.authenticated) return false;
-        if (this.app && typeof this.app.canConfig === 'function') return this.app.canConfig('ia');
+        if (this.app && typeof this.app.can === 'function') return !!this.app.can('system.providers');
         return false;
       },
       agentSelectedProvider() {
@@ -425,7 +422,19 @@
       engineReady() {
         if (this.legacyFallback) return true;
         if (!this.agentEnginesLoaded) return false;
-        return !!(this.agentActiveInstance && this.agentPreference.model);
+        if (!this.agentActiveInstance) return false;
+        // Un motor sin modelo anunciado no puede responder: el aviso del
+        // compositor lo dice antes de que el usuario escriba y falle el envío.
+        return !!this.agentPreference.model;
+      },
+      // Un solo asistente incluido no deja nada que elegir: dos selects con una
+      // única opción y un "Sin modelos" sugerían que faltaba configurar algo.
+      chatPickerVisible() {
+        // Sin asistente activo no hay nada que elegir: el aviso del compositor
+        // ya nombra lo que falta y lleva a Configuración → IA.
+        if (!this.agentActiveInstance && !this.agentModels.length) return false;
+        // Con un único asistente y nada más que elegir, el selector desaparece.
+        return this.agentEngineChoices.length !== 1 || this.agentModels.length > 0;
       },
       canSend() {
         const hasText = this.draft.trim().length > 0;
@@ -453,17 +462,47 @@
       /* Starter questions are pull, not instruction: each one fills the
        * composer and sends it through the same path a typed turn takes. */
       suggestionPrompts() {
+        if (this.routeContextAsset) {
+          return [
+            { id: 'asset_history', label: tr('ui.chat.suggestion_asset_history_label'), detail: tr('ui.chat.suggestion_asset_history_detail'), text: tr('ui.chat.suggestion_asset_history') },
+            { id: 'asset_warranty', label: tr('ui.chat.suggestion_asset_warranty_label'), detail: tr('ui.chat.suggestion_asset_warranty_detail'), text: tr('ui.chat.suggestion_asset_warranty') },
+            { id: 'asset_incidents', label: tr('ui.chat.suggestion_asset_incidents_label'), detail: tr('ui.chat.suggestion_asset_incidents_detail'), text: tr('ui.chat.suggestion_asset_incidents') }
+          ];
+        }
         return [
-          { id: 'servers', label: tr('ui.chat.suggestion_servers'), text: tr('ui.chat.suggestion_servers') },
-          { id: 'warranties', label: tr('ui.chat.suggestion_warranties'), text: tr('ui.chat.suggestion_warranties') },
-          { id: 'inventory', label: tr('ui.chat.suggestion_inventory'), text: tr('ui.chat.suggestion_inventory') }
+          { id: 'servers', label: tr('ui.chat.suggestion_servers_label'), detail: tr('ui.chat.suggestion_servers_detail'), text: tr('ui.chat.suggestion_servers') },
+          { id: 'warranties', label: tr('ui.chat.suggestion_warranties_label'), detail: tr('ui.chat.suggestion_warranties_detail'), text: tr('ui.chat.suggestion_warranties') },
+          { id: 'inventory', label: tr('ui.chat.suggestion_inventory_label'), detail: tr('ui.chat.suggestion_inventory_detail'), text: tr('ui.chat.suggestion_inventory') }
         ];
       },
-      /* Only a loaded catalog that produced no usable engine is a setup
-       * problem; a failed discovery already reports itself above the log. */
-      setupNoticeVisible() {
-        if (this.legacyFallback || this.engineReady) return false;
-        return this.agentEnginesLoaded && !this.agentEnginesError;
+      /* A chat that cannot answer is a setup state, not an error: the title
+       * names what is missing and the line states the consequence. An engine
+       * with no model and no engine at all are different fixes; the internal
+       * engine name never reaches this copy. */
+      hasChatEngines() {
+        const engines = Array.isArray(this.agentInstanceList) ? this.agentInstanceList : [];
+        return engines.length > 0;
+      },
+      setupNoticeTitle() {
+        return this.hasChatEngines ? tr('ui.chat.setup_title_model') : tr('ui.chat.setup_title_none');
+      },
+      setupNoticeText() {
+        const base = this.hasChatEngines ? tr('ui.chat.setup_text_model') : tr('ui.chat.setup_text_none');
+        if (this.canConfigureChat) return base;
+        const who = this.hasChatEngines ? tr('ui.chat.setup_text_model_locked') : tr('ui.chat.setup_text_none_locked');
+        return base + ' ' + who;
+      },
+      setupActionKey() {
+        if (!this.hasChatEngines) return this.canConfigureChat ? 'ui.chat.setup_action_none' : 'ui.chat.setup_action_locked';
+        return this.canConfigureChat ? 'ui.chat.setup_action' : 'ui.chat.setup_action_locked';
+      },
+      /* An empty saved-list column takes a third of the screen to say one
+       * sentence. In the docked layout it stays out until a session exists;
+       * the overlay is opened on purpose, so it explains itself there. */
+      historyEmptyDocked() {
+        if (this.historyOverlay || this.sessionsLoading || this.sessionsError) return false;
+        if (this.savedSessions.length) return false;
+        return true;
       },
       /* A disabled send button says why in its own description instead of
        * leaving the reason to a colour or a tooltip nobody can focus. */
@@ -489,6 +528,21 @@
         const text = first.content.trim().replace(/\s+/g, ' ');
         return text.length > 48 ? text.slice(0, 47).trimEnd() + '…' : text;
       },
+      // La ruta con activo lo pone en el título: es el dato que da sentido a la
+      // conversación entera, no un ajuste del compositor.
+      routeContextAsset() {
+        if (!this.routeAssetId) return null;
+        return this.assetContextOptions.find(asset => asset.id === this.routeAssetId) || null;
+      },
+      conversationHeading() {
+        return this.routeContextAsset ? this.routeContextAsset.name : this.conversationTitle;
+      },
+      // El compositor explica por qué no se puede enviar cuando el motor aún
+      // no responde; el aviso central desaparece al haber mensajes.
+      composerSetupVisible() {
+        if (this.legacyFallback || this.engineReady || this.agentSelectionNotice) return false;
+        return !this.agentEnginesLoading && !this.agentEnginesError;
+      },
       isConversationRoute() {
         return !!(this.app.route && this.app.route.name === 'conversation');
       },
@@ -508,14 +562,6 @@
       },
       historyGroups() {
         return window.AssetConversationHistory.group(this.savedSessions, Date.now());
-      },
-      /* El mapa y el grafo son lienzos: el botón flotante se retira para no
-       * tapar sus controles. La entrada de la barra sigue disponible. */
-      canvasRoute() {
-        return !!(this.app.route && CANVAS_ROUTES.includes(this.app.route.name));
-      },
-      fabVisible() {
-        return this.canUseConversation && !this.isConversationRoute && !this.canvasRoute;
       },
       surfaceVisible() {
         return this.authenticated && (this.isConversationRoute || this.panelOpen);
@@ -705,9 +751,7 @@
       async openPanel(event) {
         if (!this.canUseConversation) return false;
         const trigger = (event && event.currentTarget) || null;
-        const isFab = !!(trigger && trigger.id === 'conversation-fab');
         this.opener = trigger || this.$refs.opener || null;
-        this.panelAnchor = isFab ? 'fab' : '';
         this.panelOpen = true;
         if (!this.busy) void this.loadEnginesForChat();
         await this.$nextTick();
@@ -716,7 +760,6 @@
       },
       closePanel() {
         this.panelOpen = false;
-        this.panelAnchor = '';
         this.historyOverlayOpen = false;
         this.deleteCandidate = '';
         const opener = this.opener || this.$refs.opener;
@@ -760,6 +803,14 @@
         else this.error = (this.app.inventoryDetail && this.app.inventoryDetail.error) || tr('ui.chat.asset_unavailable');
       },
       async loadSavedSessions() {
+        // The public demonstration disables stored agent sessions server-side;
+        // an empty history is the honest state, not a failed request.
+        if (this.app.demoMode === true) {
+          this.savedSessions = [];
+          this.sessionsLoading = false;
+          this.sessionsError = '';
+          return false;
+        }
         const epoch = this.epoch;
         this.sessionsLoading = true;
         this.sessionsError = '';
@@ -938,7 +989,6 @@
         this.agentPreferenceEpoch += 1;
         this.panelOpen = false;
         this.opener = null;
-        this.panelAnchor = '';
         this.lastModuleRoute = { name: 'panel' };
         this.savedSessions = [];
         this.sessionsLoading = false;
@@ -1005,6 +1055,9 @@
       // Only the caller's own enabled personal providers are offered; the
       // server lists them owner-filtered and never returns key material.
       async loadChatProviders(epoch) {
+        // The demonstration disables provider management; asking anyway logs a
+        // permission failure on every chat mount.
+        if (this.app.demoMode === true) { this.chatProviders = []; return false; }
         try {
           const payload = await window.AssetAgentApi.providers(this.app);
           if (!this.isCurrent(epoch)) return;
@@ -1655,7 +1708,9 @@
         return applied;
       },
       openChatConfig() {
-        if (!this.canConfigureChat) return false;
+        // The settings page explains the role even when it cannot change the
+        // provider list, so it is a better answer than a notice naming nobody.
+        if (!this.authenticated) return false;
         if (!this.isConversationRoute) this.closePanel();
         this.app.setHash('#/configuracion/ia');
         return true;
@@ -1910,15 +1965,14 @@
     template: [
 '<div class="conversation-host" :class="{ \'conversation-host--full\': isConversationRoute, \'conversation-host--open\': panelOpen }">',
 '  <button v-if="canUseConversation && !isConversationRoute" id="conversation-opener" ref="opener" type="button" class="btn btn--secondary conversation-opener" :aria-label="panelOpen ? $t(\'ui.chat.close_panel\') : $t(\'ui.chat.open_panel\')" aria-controls="conversation-surface" :aria-expanded="panelOpen" :title="$t(\'ui.chat.title\')" @click="panelOpen ? closePanel() : openPanel($event)"><app-icon name="chat"></app-icon><span id="conversation-opener-label" class="conversation-opener__label">{{ $t(\'ui.chat.title\') }}</span><span v-if="busy" class="sr-only">{{ $t(\'ui.chat.response_in_progress\') }}</span></button>',
-'  <button v-if="fabVisible" id="conversation-fab" :hidden="panelOpen" type="button" class="conversation-fab" :class="{ \'conversation-fab--busy\': busy }" :aria-label="$t(\'ui.chat.open_panel\')" aria-controls="conversation-surface" :aria-expanded="panelOpen" :title="$t(\'ui.chat.title\')" @click="openPanel($event)"><app-icon name="chat"></app-icon><span v-if="busy" class="conversation-fab__dot" aria-hidden="true"></span><span v-if="busy" class="sr-only">{{ $t(\'ui.chat.response_in_progress\') }}</span></button>',
-'<section id="conversation-surface" class="conversation" :class="{ \'conversation--compact\': !isConversationRoute, \'conversation--from-fab\': !isConversationRoute && panelAnchor === \'fab\' }" :hidden="!surfaceVisible" aria-labelledby="conversation-title">',
+'<section id="conversation-surface" class="conversation" :class="{ \'conversation--compact\': !isConversationRoute }" :hidden="!surfaceVisible" aria-labelledby="conversation-title">',
 '  <header class="conversation__head">',
-'    <button ref="historyToggle" id="conversation-history-toggle" type="button" class="icon-button conversation__history-toggle" :aria-expanded="historyVisible ? \'true\' : \'false\'" aria-controls="conversation-history" :aria-label="historyVisible ? $t(\'ui.chat.history_hide\') : $t(\'ui.chat.history_show\')" :title="historyVisible ? $t(\'ui.chat.history_hide\') : $t(\'ui.chat.history_show\')" @click="toggleHistory"><app-icon name="history"></app-icon></button>',
+'    <button v-if="!historyEmptyDocked" ref="historyToggle" id="conversation-history-toggle" type="button" class="icon-button conversation__history-toggle" :aria-expanded="historyVisible ? \'true\' : \'false\'" aria-controls="conversation-history" :aria-label="historyVisible ? $t(\'ui.chat.history_hide\') : $t(\'ui.chat.history_show\')" :title="historyVisible ? $t(\'ui.chat.history_hide\') : $t(\'ui.chat.history_show\')" @click="toggleHistory"><app-icon name="history"></app-icon></button>',
 '    <div class="conversation__title-block">',
-'      <h1 v-if="isConversationRoute" id="conversation-title" class="conversation__title">{{ conversationTitle }}</h1>',
-'      <h2 v-else id="conversation-title" class="conversation__title">{{ conversationTitle }}</h2>',
+'      <h1 v-if="isConversationRoute" id="conversation-title" class="conversation__title">{{ conversationHeading }}</h1>',
+'      <h2 v-else id="conversation-title" class="conversation__title">{{ conversationHeading }}</h2>',
 '    </div>',
-'    <div v-if="!legacyFallback" class="conversation__model-picker" role="group" :aria-label="$t(\'ui.chat.engine_title\')">',
+'    <div v-if="!legacyFallback && chatPickerVisible" class="conversation__model-picker" role="group" :aria-label="$t(\'ui.chat.engine_title\')">',
 '      <label class="conversation__picker"><span class="sr-only">{{ $t(\'ui.chat.provider_label\') }}</span>',
 '        <select id="conversation-provider" class="conversation__select" :value="chatProviderValue" :disabled="chatProviderDisabled" @change="changeChatProvider($event)">',
 '          <option v-if="!chatProviderChoices.length" value="">{{ $t(\'ui.system.executor.unconfigured_state\') }}</option>',
@@ -1940,7 +1994,7 @@
 '    </div>',
 '  </header>',
 '  <div class="conversation__frame">',
-'  <aside id="conversation-history" class="conversation__history" :class="{ \'conversation__history--docked\': historyDocked, \'conversation__history--overlay\': historyOverlay, \'conversation__history--open\': historyVisible }" :hidden="!historyVisible" :aria-label="$t(\'ui.chat.history_title\')">',
+'  <aside id="conversation-history" class="conversation__history" :class="{ \'conversation__history--docked\': historyDocked, \'conversation__history--overlay\': historyOverlay, \'conversation__history--open\': historyVisible }" :hidden="!historyVisible || historyEmptyDocked" :aria-label="$t(\'ui.chat.history_title\')">',
 '    <div class="conversation__history-head">',
 '      <button ref="historyNew" id="conversation-history-new" type="button" class="btn btn--secondary conversation__history-new" :disabled="historyBusy" @click="newConversationFromHistory"><app-icon name="plus"></app-icon><span>{{ $t(\'ui.chat.session_new\') }}</span></button>',
 '      <button v-if="historyOverlay" id="conversation-history-close" type="button" class="icon-button" :aria-label="$t(\'ui.chat.history_hide\')" @click="closeHistory"><app-icon name="close"></app-icon></button>',
@@ -1987,12 +2041,15 @@
       '  <p v-if="agentSelectionNotice" class="conversation__help" role="status">{{ agentSelectionNotice }}</p>',
 '  <div class="conversation__log" ref="log" role="log" aria-live="polite" aria-relevant="additions text" @click="handleLogClick">',
 '    <div v-if="!hasMessages && !busy && !streaming" class="conversation__welcome">',
-'      <p class="conversation__welcome-title">{{ $t(\'ui.chat.welcome_greeting\') }}</p>',
-'      <p v-if="welcomeModelName" class="conversation__welcome-model"><span class="sr-only">{{ $t(\'ui.chat.welcome_model_label\') }}: </span>{{ welcomeModelName }}</p>',
-'      <div v-if="setupNoticeVisible" class="conversation__setup" role="status">',
-'        <p class="conversation__setup-text">{{ $t(\'ui.chat.setup_notice\') }}</p>',
-'        <button v-if="canConfigureChat" type="button" class="btn btn--secondary btn--small" :disabled="busy" @click="openChatConfig">{{ $t(\'ui.chat.setup_action\') }}</button>',
-'      </div>',
+'      <div v-if="composerSetupVisible" id="conversation-setup" class="conversation__setup" role="status">',
+      '        <span class="conversation__setup-icon" aria-hidden="true"><app-icon name="sliders"></app-icon></span>',
+      '        <div class="conversation__setup-body">',
+      '          <h2 class="conversation__setup-title">{{ setupNoticeTitle }}</h2>',
+      '          <p class="conversation__setup-text">{{ setupNoticeText }}</p>',
+      '        </div>',
+      '        <button type="button" class="btn btn--small btn--primary conversation__setup-action" @click="openChatConfig">{{ $t(setupActionKey) }}</button>',
+      '      </div>',
+'      <p v-if="welcomeModelName && engineReady" class="conversation__welcome-model">{{ $t(\'ui.chat.welcome_model_line\', { model: welcomeModelName }) }}</p>',
 '    </div>',
 '    <template v-for="(message, index) in messages" :key="index">',
 '      <article v-if="message.role === &quot;user&quot;" class="conversation__turn conversation__turn--user">',
@@ -2097,17 +2154,11 @@
       '    </ul>',
       '  </div>',
       '  </div>',
-      '  <form id="conversation-form" class="conversation__form" @submit.prevent="send">',
+      '  <form id="conversation-form" class="conversation__form" :class="{ \'conversation__form--idle\': !engineReady }" @submit.prevent="send">',
       '    <label class="sr-only" for="conversation-input">{{ $t(\'ui.chat.message_label\') }}</label>',
       '    <p v-if="attachmentBusy" class="conversation__meta" role="status">{{ $t(\'ui.chat.attaching\') }}</p>',
       '    <p v-if="attachmentError" class="conversation__error" role="alert">{{ attachmentError }}</p>',
-      '    <ul v-if="attachments.length || selectedContextAsset" class="conversation__attachment-list conversation__chips" :aria-label="$t(\'ui.chat.pending_attachments_aria\')">',
-      '      <li v-if="selectedContextAsset" class="conversation__attachment conversation__chip">',
-      '        <app-icon name="pin"></app-icon>',
-      '        <span class="conversation__attachment-name conversation__chip-name">{{ selectedContextAsset.name }}</span>',
-      '        <span v-if="selectedContextAsset.quickCode" class="conversation__meta">{{ selectedContextAsset.quickCode }}</span>',
-      '        <button id="conversation-context-remove" type="button" class="conversation__chip-remove" :disabled="busy" :aria-label="$t(\'ui.chat.remove_context\')" @click="clearContextAsset"><app-icon name="close"></app-icon></button>',
-      '      </li>',
+      '    <ul v-if="attachments.length" class="conversation__attachment-list conversation__chips" :aria-label="$t(\'ui.chat.pending_attachments_aria\')">',
       '      <li v-for="item in attachments" :key="item.id" class="conversation__attachment conversation__chip">',
       '        <span class="conversation__attachment-name conversation__chip-name">{{ item.filename }}</span>',
       '        <span class="conversation__meta">{{ attachmentKindLabel(item.kind) }} · {{ attachmentSizeText(item) }}</span>',
@@ -2115,21 +2166,22 @@
       '      </li>',
       '    </ul>',
       '    <div class="conversation__field">',
-      '      <textarea id="conversation-input" ref="input" v-model="draft" rows="1" :maxlength="maxMessageLength" :disabled="busy || resuming" :placeholder="$t(\'ui.chat.message_placeholder\')" @keydown="handleComposerKeydown"></textarea>',
+      '      <textarea id="conversation-input" ref="input" v-model="draft" rows="1" :maxlength="maxMessageLength" :disabled="busy || resuming || !engineReady" :placeholder="$t(engineReady ? \'ui.chat.message_placeholder\' : \'ui.chat.message_placeholder_locked\')" :aria-describedby="!engineReady && composerSetupVisible ? \'conversation-setup\' : null" @keydown="handleComposerKeydown"></textarea>',
       '      <div class="conversation__form-actions">',
-      '        <span v-if="canAttachFiles" class="conversation__composer-tools">',
+      '        <span v-if="!engineReady" class="conversation__composer-lock" aria-hidden="true"><app-icon name="lock"></app-icon></span>',
+      '        <span v-if="canAttachFiles && engineReady" class="conversation__composer-tools">',
       '          <button id="conversation-attach" type="button" class="conversation__tool-btn" :disabled="busy || attachmentBusy || attachmentsFull" aria-describedby="conversation-attachment-help" :title="attachmentHelp" @click="openAttachmentPicker"><app-icon name="plus"></app-icon><span class="sr-only">{{ $t(\'ui.chat.attachments_label\') }}</span></button>',
       '          <input id="conversation-attachment" ref="attachmentInput" class="sr-only" type="file" :multiple="true" :accept="attachmentAccept" :disabled="busy || attachmentBusy || attachmentsFull" tabindex="-1" aria-hidden="true" @change="attachFiles($event)">',
       '          <span id="conversation-attachment-help" class="sr-only">{{ attachmentHelp }}</span>',
       '        </span>',
-      '        <span v-if="assetContextOptions.length" class="conversation__context conversation__context--composer">',
+      '        <span v-if="engineReady && assetContextOptions.length && !routeContextAsset" class="conversation__context conversation__context--composer">',
       '          <label class="sr-only" for="conversation-asset">{{ $t(\'ui.chat.context_label\') }}</label>',
       '          <select id="conversation-asset" v-model="selectedAssetId" :disabled="busy" class="conversation__select conversation__select--composer">',
       '            <option value="">{{ $t(\'ui.chat.context_none\') }}</option>',
       '            <option v-for="asset in assetContextOptions" :key="asset.id" :value="asset.id">{{ asset.name }}<template v-if="asset.quickCode"> · {{ asset.quickCode }}</template></option>',
       '          </select>',
       '        </span>',
-      '        <span class="conversation__form-buttons">',
+      '        <span v-if="engineReady" class="conversation__form-buttons">',
       '          <button v-if="canCancel" id="conversation-cancel" type="button" class="conversation__round-btn conversation__round-btn--stop" :disabled="cancelPending" :aria-label="cancelPending ? $t(\'ui.chat.cancelling\') : $t(\'ui.chat.cancel\')" @click="cancelRun"><app-icon name="stop"></app-icon><span class="sr-only">{{ cancelPending ? $t(\'ui.chat.cancelling\') : $t(\'ui.chat.cancel\') }}</span></button>',
       '          <button v-else id="conversation-send" type="submit" class="conversation__round-btn conversation__round-btn--send" :disabled="!canSend" :title="sendBlockedReason || null" :aria-describedby="sendBlockedReason ? \'conversation-send-reason\' : null" :aria-label="busy ? $t(\'ui.chat.sending\') : $t(\'ui.chat.send\')"><app-icon name="send"></app-icon><span class="sr-only">{{ busy ? $t(\'ui.chat.sending\') : $t(\'ui.chat.send\') }}</span></button>',
 '          <span v-if="sendBlockedReason" id="conversation-send-reason" class="sr-only">{{ sendBlockedReason }}</span>',
@@ -2138,9 +2190,11 @@
       '    </div>',
       '    <p v-if="sessionAttachmentCount" class="conversation__meta conversation__composer-note">{{ $t(\'ui.chat.session_attachments\', { count: sessionAttachmentCount, max: maxSessionAttachments }) }}</p>',
       '  </form>',
-      '  <ul v-if="!hasMessages && !busy && !streaming" class="conversation__suggestions" :aria-label="$t(\'ui.chat.suggestions_aria\')">',
+      '  <p v-if="!hasMessages && !busy && !streaming && !engineReady" class="conversation__suggestions-caption">{{ $t(\'ui.chat.suggestions_preview\') }}</p>',
+      '  <ul v-if="!hasMessages && !busy && !streaming" class="conversation__suggestions" :class="{ \'conversation__suggestions--preview\': !engineReady }" :aria-label="engineReady ? $t(\'ui.chat.suggestions_aria\') : null">',
       '    <li v-for="suggestion in suggestionPrompts" :key="suggestion.id">',
-      '      <button type="button" class="conversation__suggestion" :disabled="!engineReady || busy || resuming || sessionRunning" @click="applySuggestion(suggestion.text)">{{ suggestion.label }}</button>',
+      '      <button v-if="engineReady" type="button" class="conversation__suggestion" :disabled="busy || resuming || sessionRunning" @click="applySuggestion(suggestion.text)"><span class="conversation__suggestion-title">{{ suggestion.label }}</span><span class="conversation__suggestion-detail">{{ suggestion.detail }}</span></button>',
+      '      <div v-else class="conversation__suggestion conversation__suggestion--preview"><span class="conversation__suggestion-title">{{ suggestion.label }}</span><span class="conversation__suggestion-detail">{{ suggestion.detail }}</span></div>',
       '    </li>',
       '  </ul>',
       '  </div>',

@@ -33,11 +33,12 @@
     return T('ui.maintenance.rel.future', { count: days });
   }
 
+  // Costs are whole units of the installation currency: the runtime already
+  // formats with the installation's decimals (none by default), so asking for
+  // two here would print "35,5 PYG" for a currency that has no subunits.
   function money(value) {
     if (value === null || value === undefined || value === '') return '—';
-    return window.ItsmI18n
-      ? window.ItsmI18n.amount(value, { maximumFractionDigits: 2 })
-      : String(Number(value) || 0);
+    return window.ItsmI18n ? window.ItsmI18n.amount(value) : String(Number(value) || 0);
   }
 
   function plural(options) {
@@ -46,6 +47,15 @@
 
   function findMeta(list, id, fallback) {
     return (list || []).find((item) => item.id === id) || fallback;
+  }
+
+  // An asset is named by its code and its name; the inventory identifier only
+  // appears when the record carries no human label at all, and then only short.
+  function assetRef(quickCode, name) {
+    const code = String(quickCode || '').trim();
+    const label = String(name || '').trim();
+    if (code && label) return code + ' · ' + label;
+    return code || label;
   }
 
   function priorityMeta(id) {
@@ -79,14 +89,15 @@
     incidentStateMeta,
     interventionStateMeta,
     alertStateMeta,
-    alertKindMeta
+    alertKindMeta,
+    assetRef
   };
 
   const GROUPS = [
-    { id: 'overdue', get label() { return T('ui.maintenance.group.overdue'); }, get hint() { return T('ui.maintenance.group.overdue_hint'); } },
-    { id: 'today', get label() { return T('ui.maintenance.group.today'); }, get hint() { return T('ui.maintenance.group.today_hint'); } },
-    { id: 'soon', get label() { return T('ui.maintenance.group.soon'); }, get hint() { return T('ui.maintenance.group.soon_hint'); } },
-    { id: 'scheduled', get label() { return T('ui.maintenance.group.scheduled'); }, get hint() { return T('ui.maintenance.group.scheduled_hint'); } }
+    { id: 'overdue', get label() { return T('ui.maintenance.group.overdue'); } },
+    { id: 'today', get label() { return T('ui.maintenance.group.today'); } },
+    { id: 'soon', get label() { return T('ui.maintenance.group.soon'); } },
+    { id: 'scheduled', get label() { return T('ui.maintenance.group.scheduled'); } }
   ];
 
   function today() {
@@ -166,24 +177,94 @@
       // the client stats stay as the fallback until the first overview read lands.
       kpis() {
         const overview = this.overview || {};
-        const stats = this.stats;
         // The cards describe the whole estate, so an estate count that never
         // arrived is unknown. Substituting the counts of the filtered list this
         // view happens to hold would invent a number the server never sent.
         const estate = (key) => (Number.isFinite(overview[key]) ? overview[key] : null);
-        const show = (value) => (value === null ? '—' : String(value).padStart(2, '0'));
+        const show = (value) => (value === null ? '—' : String(value));
+        // A dash on its own reads as a broken figure; the card says whether the
+        // read failed or is still running, so the agenda below never looks like
+        // it contradicts a count that simply has not arrived.
+        const unknownHint = () => T(overview.errorKey ? 'ui.maintenance.kpi.unavailable' : 'ui.common.loading');
         const tone = (value, active) => (value === null ? 'neutral' : (value ? active : 'ok'));
         const overdue = estate('overdue');
         const soon = estate('upcoming');
-        const inProgress = estate('inProgress');
         const openIncidents = estate('openIncidents');
-        const criticalIncidents = Number.isFinite(overview.criticalIncidents) ? overview.criticalIncidents : 0;
+        const totalIncidents = estate('incidents');
+        // A card and the tab that opens it must show the same count. The card
+        // counts the whole set; the hint names the part inside it. The server
+        // overview has no intervention total, so it comes from the paged list
+        // totals: 2 interventions are one in progress and one completed.
+        const interventionRows = this.planning.interventions || [];
+        const listTotals = this.planning.totals && Number.isFinite(this.planning.totals.interventions)
+          ? this.planning.totals.interventions
+          : null;
+        // The list totals only stand in for the estate count when the overview
+        // actually answered; a failed overview still paints an unknown card.
+        const totalInterventions = Number.isFinite(overview.openInterventions) ? listTotals : null;
+        const runningInterventions = interventionRows.filter((item) => item.status === 'in_progress').length;
+        const started = interventionRows.filter((item) => item.status === 'open').length;
+        const finished = Math.max((totalInterventions || 0) - runningInterventions - started, 0);
+        const incidentRows = this.planning.incidents || [];
+        const activeIncidents = incidentRows.filter((item) => item.status === 'open' || item.status === 'in_progress').length;
+        const runningIncidents = incidentRows.filter((item) => item.status === 'in_progress').length;
+        const closedIncidents = incidentRows.filter((item) => item.status !== 'open' && item.status !== 'in_progress').length;
+        const openIncidentRows = incidentRows.filter((item) => item.status === 'open').length;
+        const progressParts = [];
+        if (runningInterventions) progressParts.push(plural({ key: 'ui.maintenance.kpi.running', count: runningInterventions }));
+        if (started) progressParts.push(plural({ key: 'ui.maintenance.kpi.waiting', count: started }));
+        if (finished) progressParts.push(plural({ key: 'ui.maintenance.kpi.finished', count: finished }));
+        const progressHint = totalInterventions === null ? unknownHint() : progressParts.join(' · ');
+        const incidentParts = [];
+        if (incidentRows.length) {
+          if (openIncidentRows) incidentParts.push(plural({ key: 'ui.maintenance.kpi.open_count', count: openIncidentRows }));
+          if (runningIncidents) incidentParts.push(plural({ key: 'ui.maintenance.kpi.in_progress_count', count: runningIncidents }));
+          if (closedIncidents) incidentParts.push(plural({ key: 'ui.maintenance.kpi.closed_count', count: closedIncidents }));
+        } else if (openIncidents) {
+          incidentParts.push(plural({ key: 'ui.maintenance.kpi.open_count', count: openIncidents }));
+        }
+        const incidentsHint = totalIncidents === null
+          ? unknownHint()
+          : (incidentParts.join(' · ') || T('ui.maintenance.kpi.incidents_none'));
+        // The single upcoming plan has no technician, so "una ventana por
+        // reservar" named a booking that nobody had made. Say the fact the row
+        // shows: the preventive is scheduled and still unassigned.
+        const soonRows = this.agendaRows.filter((row) => row.status === 'soon');
+        const soonUnassigned = soonRows.filter((row) => !row.technicianId && !row.plan.responsibleLabel).length;
+        const soonHint = soon === null
+          ? unknownHint()
+          : (soonUnassigned === soon
+            ? plural({ key: 'ui.maintenance.kpi.soon_unassigned', count: soon })
+            : plural({ key: 'ui.maintenance.kpi.soon_scheduled', count: soon }));
+        // A zero card says nothing else: "0 abiertos sin iniciar" under "0
+        // trabajos abiertos" is the same zero twice.
+        const hintFor = (key, count) => (count === null || count === 0 ? '' : plural({ key: key, count: count }));
         return [
-          { id: 'overdue', label: T('ui.maintenance.kpi.overdue'), value: overdue, display: show(overdue), hint: T('ui.maintenance.kpi.overdue_hint'), tone: tone(overdue, 'down') },
-          { id: 'soon', label: T('ui.maintenance.kpi.soon'), value: soon, display: show(soon), hint: T('ui.maintenance.kpi.soon_hint'), tone: tone(soon, 'warn') },
-          { id: 'progress', label: T('ui.maintenance.kpi.progress'), value: inProgress, display: show(inProgress), hint: T('ui.maintenance.kpi.progress_hint', { count: stats.planned }), tone: tone(inProgress, 'neutral') },
-          { id: 'incidents', label: T('ui.maintenance.kpi.incidents'), value: openIncidents, display: show(openIncidents), hint: criticalIncidents ? T('ui.maintenance.kpi.incidents_hint', { count: criticalIncidents }) : T('ui.maintenance.kpi.incidents_none'), tone: tone(openIncidents, 'down') }
+          { id: 'overdue', label: T('ui.maintenance.kpi.overdue'), value: overdue, display: show(overdue), hint: overdue === null ? unknownHint() : hintFor('ui.maintenance.kpi.overdue_hint', overdue), tone: tone(overdue, 'down') },
+          { id: 'soon', label: T('ui.maintenance.kpi.soon'), value: soon, display: show(soon), hint: soonHint, tone: tone(soon, 'warn') },
+          { id: 'progress', label: T('ui.maintenance.tab.interventions'), value: totalInterventions, display: show(totalInterventions), hint: progressHint, tone: tone(totalInterventions, 'neutral') },
+          { id: 'incidents', label: T('ui.maintenance.kpi.incidents'), value: totalIncidents, display: show(totalIncidents), hint: incidentsHint, tone: tone(activeIncidents, 'down') }
         ];
+      },
+      // The native picker prints the browser's own date order; the chosen range
+      // is repeated here in the same "17 nov 2026" form the rows use.
+      rangeLabel() {
+        const from = this.filters.from ? fmtDay(this.filters.from) : '';
+        const to = this.filters.to ? fmtDay(this.filters.to) : '';
+        if (from && to) return from + ' – ' + to;
+        return from || to;
+      },
+      // One labelled period replaces the two bare date fields: the native
+      // placeholder follows the browser locale (mm/dd/yyyy in an English one)
+      // and two empty boxes did not say what they filtered.
+      rangePreset() {
+        const from = this.filters.from;
+        const to = this.filters.to;
+        if (!from && !to) return '';
+        if (!from && to) return 'overdue';
+        if (!to) return '';
+        const days = Math.round((new Date(to + 'T00:00:00') - new Date(from + 'T00:00:00')) / 86400000);
+        return days >= 0 ? String(days) : '';
       },
       agendaRows() {
         return Engine.agenda(this.maintenance, this.assets, {
@@ -200,7 +281,6 @@
         return GROUPS.map((group) => ({
           id: group.id,
           label: group.label,
-          hint: group.hint,
           rows: this.agendaRows.filter((row) => row.status === group.id)
         })).filter((group) => group.rows.length);
       },
@@ -284,11 +364,12 @@
       },
       activeKpi() {
         const state = this.filters.state;
-        if (!state) return '';
         if (this.view === 'agenda' && state === 'overdue') return 'overdue';
         if (this.view === 'agenda' && state === 'upcoming') return 'soon';
-        if (this.view === 'interventions' && state === 'in_progress') return 'progress';
-        if (this.view === 'incidents' && state === 'open') return 'incidents';
+        // The open jobs and incidents cards count the whole tab, so that tab
+        // keeps the card active while it shows the full set.
+        if (this.view === 'interventions' && !state) return 'progress';
+        if (this.view === 'incidents' && !state) return 'incidents';
         return '';
       },
       pagerVisible() {
@@ -307,8 +388,8 @@
         this.filters.state = pending;
         this.filters.type = '';
         this.filters.priority = '';
-        const prefs = Object.assign({}, this.maintenance.prefs, { defaultView: value });
-        this.app.maintenanceApi.prefs = prefs;
+        // Browsing tabs must not rewrite the saved default ("Al abrir
+        // Mantenimiento, mostrar"); only Configuración changes it.
         this.scheduleReload();
       },
       filters: {
@@ -349,9 +430,10 @@
       interventionStateMeta,
       alertStateMeta,
       alertKindMeta,
+      assetRef,
       assetName(id) {
         const asset = Engine.assetOf(this.assets, id);
-        return asset ? asset.quickCode || asset.id : id;
+        return asset ? assetRef(asset.quickCode, asset.name) : '';
       },
       assetOf(id) {
         return Engine.assetOf(this.assets, id);
@@ -413,6 +495,10 @@
         if (!this.app.authenticated || !this.app.maintenanceAvailable) return Promise.resolve(false);
         return this.app.loadMaintenanceOverview();
       },
+      retryAll() {
+        this.loadOverview();
+        this.loadView();
+      },
       scheduleReload() {
         if (!this.app.authenticated) return;
         if (this.reloadTimer) window.clearTimeout(this.reloadTimer);
@@ -462,12 +548,33 @@
       clearFilters() {
         this.filters = { query: '', state: '', planStatus: '', category: '', siteId: '', type: '', priority: '', technicianId: '', from: '', to: '' };
       },
+      setRangePreset(value) {
+        const iso = (date) => date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+        const dayFromToday = (offset) => {
+          const date = new Date();
+          date.setDate(date.getDate() + offset);
+          return iso(date);
+        };
+        if (value === 'overdue') {
+          this.filters.from = '';
+          this.filters.to = dayFromToday(-1);
+          return;
+        }
+        if (!value) {
+          this.filters.from = '';
+          this.filters.to = '';
+          return;
+        }
+        this.filters.from = dayFromToday(0);
+        this.filters.to = dayFromToday(Number(value));
+      },
       filterByKpi(kpi) {
+        if (!kpi) return;
         this.filters.query = '';
         if (kpi.id === 'overdue') return this.applyKpi('agenda', 'overdue');
         if (kpi.id === 'soon') return this.applyKpi('agenda', 'upcoming');
-        if (kpi.id === 'progress') return this.applyKpi('interventions', 'in_progress');
-        return this.applyKpi('incidents', 'open');
+        if (kpi.id === 'progress') return this.applyKpi('interventions', '');
+        return this.applyKpi('incidents', '');
       },
       applyKpi(view, state) {
         if (this.view === view) {
@@ -549,7 +656,7 @@
         return item.status === 'open' || item.status === 'in_progress';
       },
       interventionCost(item) {
-        return item.totalCost !== null && item.totalCost !== undefined ? item.totalCost : '—';
+        return item.totalCost !== null && item.totalCost !== undefined ? item.totalCost : null;
       },
       planStatusLabel(status) {
         if (status === 'postponed') return T('ui.maintenance.plan_status.postponed');
@@ -560,6 +667,11 @@
         if (status === 'postponed') return 'warn';
         if (status === 'cancelled') return 'neutral';
         return 'ok';
+      },
+      // A count and its noun are one unit ("1 en curso"): a hard space keeps them
+      // together when the card wraps; the spaces around the dot still break.
+      hintText(value) {
+        return String(value).replace(/(\d+)\s+/g, '$1\u00A0');
       }
     },
     template: `
@@ -568,7 +680,6 @@
           <div class="maint-head__copy">
             <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.maintenance.eyebrow') }}</p>
             <h1 id="maint-title">{{ $t('ui.maintenance.center.title') }}</h1>
-            <p class="page-sub">{{ $t('ui.maintenance.center.lead') }}</p>
           </div>
           <div class="maint-head__actions">
             <button v-if="app.can('assets.edit')" type="button" class="btn btn--primary" data-od-id="maint-new-intervention" @click="newIntervention('')">
@@ -580,22 +691,27 @@
           </div>
         </header>
 
+        <!-- The counts are about to be read; an alert above them explains a dash
+             before the agenda below looks like a contradiction. -->
+        <div v-if="error" class="form-alert maint-alert" role="alert">
+          <span>{{ error }}</span>
+          <button type="button" class="text-button" @click="retryAll">{{ $t('ui.common.retry') }}</button>
+        </div>
+
         <div class="maint-kpis" data-od-id="maint-kpis">
-          <button v-for="kpi in kpis" :key="kpi.id" type="button" class="maint-kpi" :class="['maint-kpi--' + kpi.tone, { 'is-active': activeKpi === kpi.id }]" :aria-pressed="activeKpi === kpi.id" @click="filterByKpi(kpi)">
+          <button v-for="kpi in kpis" :key="kpi.id" type="button" class="maint-kpi" :class="['maint-kpi--' + kpi.tone, { 'is-active': activeKpi === kpi.id, 'is-unknown': kpi.value === null }]" :aria-pressed="activeKpi === kpi.id" :disabled="kpi.value === null" @click="filterByKpi(kpi)">
             <span class="maint-kpi__label">{{ kpi.label }}</span>
             <span class="maint-kpi__value mono">{{ kpi.display }}</span>
-            <span class="maint-kpi__hint">{{ kpi.hint }}</span>
+            <span v-if="kpi.hint" class="maint-kpi__hint">{{ hintText(kpi.hint) }}</span>
           </button>
         </div>
 
         <div class="maint-tabs" role="tablist" :aria-label="$t('ui.maintenance.tabs.aria')">
-          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'agenda' }" data-maint-tab="agenda" role="tab" :aria-selected="view === 'agenda'" @click="setView('agenda')">{{ $t('ui.maintenance.tab.agenda') }} <span class="maint-tab__count mono">{{ totals.plans }}</span></button>
-          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'interventions' }" data-maint-tab="interventions" role="tab" :aria-selected="view === 'interventions'" @click="setView('interventions')">{{ $t('ui.maintenance.tab.interventions') }} <span class="maint-tab__count mono">{{ totals.interventions }}</span></button>
-          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'incidents' }" data-maint-tab="incidents" role="tab" :aria-selected="view === 'incidents'" @click="setView('incidents')">{{ $t('ui.maintenance.tab.incidents') }} <span class="maint-tab__count mono">{{ totals.incidents }}</span></button>
-          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'alerts' }" data-maint-tab="alerts" role="tab" :aria-selected="view === 'alerts'" @click="setView('alerts')">{{ $t('ui.maintenance.tab.alerts') }} <span class="maint-tab__count mono">{{ alerts.length }}</span></button>
+          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'agenda' }" data-maint-tab="agenda" role="tab" :aria-selected="view === 'agenda'" @click="setView('agenda')">{{ $t('ui.maintenance.tab.agenda') }} <span class="maint-tab__count mono">{{ loading ? '—' : totals.plans }}</span></button>
+          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'interventions' }" data-maint-tab="interventions" role="tab" :aria-selected="view === 'interventions'" @click="setView('interventions')">{{ $t('ui.maintenance.tab.interventions') }} <span class="maint-tab__count mono">{{ loading ? '—' : totals.interventions }}</span></button>
+          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'incidents' }" data-maint-tab="incidents" role="tab" :aria-selected="view === 'incidents'" @click="setView('incidents')">{{ $t('ui.maintenance.tab.incidents') }} <span class="maint-tab__count mono">{{ loading ? '—' : totals.incidents }}</span></button>
+          <button type="button" class="maint-tab" :class="{ 'is-active': view === 'alerts' }" data-maint-tab="alerts" role="tab" :aria-selected="view === 'alerts'" @click="setView('alerts')">{{ $t('ui.maintenance.tab.alerts') }} <span class="maint-tab__count mono">{{ loading ? '—' : alerts.length }}</span></button>
         </div>
-
-        <div v-if="error" class="form-alert" role="alert">{{ error }}</div>
 
         <div v-if="loading" class="maint-loading" role="status">{{ $t('ui.maintenance.loading') }}</div>
 
@@ -671,13 +787,15 @@
                 <option v-for="site in sites" :key="site.id" :value="site.id">{{ site.label }}</option>
               </select>
             </label>
-            <label v-if="view === 'agenda' || view === 'interventions'" class="maint-filter">
-              <span class="sr-only">{{ $t('ui.maintenance.filter.from') }}</span>
-              <input v-model="filters.from" type="date" data-maint-filter="from">
-            </label>
-            <label v-if="view === 'agenda' || view === 'interventions'" class="maint-filter">
-              <span class="sr-only">{{ $t('ui.maintenance.filter.to') }}</span>
-              <input v-model="filters.to" type="date" data-maint-filter="to">
+            <label v-if="view === 'interventions'" class="maint-filter">
+              <span class="sr-only">{{ $t('ui.maintenance.filter.period') }}</span>
+              <select class="select-field" :value="rangePreset" data-maint-filter="period" @change="setRangePreset($event.target.value)">
+                <option value="">{{ $t('ui.maintenance.filter.period_any') }}</option>
+                <option value="overdue">{{ $t('ui.maintenance.filter.period_overdue') }}</option>
+                <option value="7">{{ $t('ui.maintenance.filter.period_7') }}</option>
+                <option value="30">{{ $t('ui.maintenance.filter.period_30') }}</option>
+                <option value="90">{{ $t('ui.maintenance.filter.period_90') }}</option>
+              </select>
             </label>
             <button v-if="filterCount" type="button" class="text-button text-button--quiet" @click="clearFilters">{{ $t('ui.maintenance.filter.clear') }} <span class="mono">{{ filterCount }}</span></button>
           </div>
@@ -686,18 +804,15 @@
         <div v-if="view === 'agenda'" class="maint-body" data-od-id="maint-agenda" role="tabpanel" :aria-busy="loading ? 'true' : 'false'">
           <div v-for="group in groups" :key="group.id" class="maint-group">
             <header class="maint-group__head">
-              <h2 class="maint-group__title">{{ group.label }} <span class="mono">{{ String(group.rows.length).padStart(2, '0') }}</span></h2>
-              <p>{{ group.hint }}</p>
+              <h2 class="maint-group__title">{{ group.label }} <span class="mono">{{ group.rows.length }}</span></h2>
             </header>
             <div class="maint-list maint-list--flush">
               <article v-for="row in group.rows" :key="row.plan.id" class="maint-row maint-row--plan" :data-maint-plan="row.plan.id">
                 <div class="maint-row__main">
-                  <button type="button" class="maint-row__name text-button" @click="openAsset(row.asset.id)">{{ row.asset.quickCode || row.asset.id }} · {{ row.asset.name }}</button>
+                  <button type="button" class="maint-row__name text-button" @click="openAsset(row.asset.id)">{{ assetRef(row.asset.quickCode, row.asset.name) }}</button>
                   <span class="maint-row__meta">
                     <span class="maint-badge" :class="'is-' + planStatusTone(row.plan.status)">{{ planStatusLabel(row.plan.status) }}</span>
-                    <span>{{ row.template.label }}</span>
-                    <span>{{ $t('ui.maintenance.row.every_months', { count: row.plan.intervalMonths }) }}</span>
-                    <span v-if="row.technicianId">{{ technicianLabel(row.technicianId) }}</span>
+                    <span>{{ row.template.label }} · {{ $t('ui.maintenance.row.every_months', { count: row.plan.intervalMonths }) }} · {{ (row.technicianId || row.plan.responsibleLabel) ? personLabel(row.technicianId, row.plan.responsibleLabel) : $t('ui.maintenance.unassigned') }}</span>
                   </span>
                 </div>
                 <div class="maint-row__due">
@@ -723,7 +838,6 @@
           <div class="maint-cost-strip" v-if="costs">
             <span>{{ $t('ui.maintenance.costs.total') }} <strong class="mono">{{ money(costs.total) }}</strong></span>
             <span class="cell-muted">{{ $t('ui.maintenance.costs.count', { count: costs.count || 0 }) }}</span>
-            <button type="button" class="text-button text-button--quiet" @click="app.loadMaintenanceCosts({ filters: interventionFilterParams() })">{{ $t('ui.maintenance.costs.refresh') }}</button>
           </div>
           <div class="maint-list maint-list--flush">
             <article v-for="item in interventions" :key="item.id" class="maint-row maint-row--intervention" :data-maint-intervention="item.id">
@@ -731,7 +845,7 @@
                 <span class="maint-row__type"><app-icon :name="(types.find(t => t.id === item.type) || {}).icon || 'activity'"></app-icon> {{ item.typeLabel }}</span>
                 <button type="button" class="maint-row__name text-button" @click="editIntervention(item)">{{ item.title }}</button>
                 <span class="maint-row__meta">
-                  <button type="button" class="maint-link" @click="openAsset(item.assetId)">{{ item.assetQuickCode || item.assetId }}</button>
+                  <button v-if="assetRef(item.assetQuickCode, item.assetName)" type="button" class="maint-link" @click="openAsset(item.assetId)">{{ assetRef(item.assetQuickCode, item.assetName) }}</button>
                   <span>{{ technicianLabel(item.technicianPersonId) }}</span>
                   <span class="mono">{{ fmtDay(item.occurredOn) }}</span>
                   <span v-if="item.attachments && item.attachments.length">{{ $t('ui.maintenance.attachments.count', { count: item.attachments.length }) }}</span>
@@ -759,16 +873,15 @@
               <header class="maint-incident__head">
                 <span class="maint-badge" :class="'is-' + priorityMeta(item.priority).tone">{{ priorityMeta(item.priority).label }}</span>
                 <span class="maint-status" :class="'is-' + incidentStateMeta(item.status).tone">{{ incidentStateMeta(item.status).label }}</span>
-                <span class="mono">{{ item.id }}</span>
               </header>
               <button type="button" class="maint-incident__title text-button" data-maint-action="open" @click="openIncident(item.id)">{{ item.title }}</button>
               <p v-if="item.description && item.description !== item.title" class="maint-incident__description">{{ item.description }}</p>
               <dl class="maint-incident__meta">
-                <dt>{{ $t('ui.maintenance.incident.primary_asset') }}</dt><dd>{{ item.primaryAssetQuickCode || item.primaryAssetId }} · {{ item.primaryAssetName }}</dd>
+                <dt>{{ $t('ui.maintenance.incident.primary_asset') }}</dt><dd>{{ assetRef(item.primaryAssetQuickCode, item.primaryAssetName) }}</dd>
                 <dt>{{ $t('ui.maintenance.field.responsible') }}</dt><dd>{{ personLabel(item.responsiblePersonId, item.responsibleName) }}</dd>
                 <dt>{{ $t('ui.maintenance.incident.opened') }}</dt><dd class="mono">{{ fmtDay(item.openedOn) }}</dd>
                 <dt v-if="item.interventionsTotal">{{ $t('ui.maintenance.incident.interventions') }}</dt><dd v-if="item.interventionsTotal" class="mono">{{ item.interventionsTotal }}</dd>
-                <dt v-if="item.costs">{{ $t('ui.maintenance.incident.cost') }}</dt><dd v-if="item.costs" class="mono">{{ money(item.costs.total) }}</dd>
+                <dt v-if="item.costs && item.costs.total != null">{{ $t('ui.maintenance.incident.cost') }}</dt><dd v-if="item.costs && item.costs.total != null" class="mono">{{ money(item.costs.total) }}</dd>
               </dl>
               <footer class="maint-incident__foot">
                 <button type="button" class="btn btn--ghost btn--small" @click="openIncident(item.id)">{{ $t('ui.maintenance.incident.open_action') }}</button>
@@ -793,9 +906,8 @@
                 <span class="maint-row__type"><app-icon :name="alertKindMeta(alert.kind).icon"></app-icon> {{ alertKindMeta(alert.kind).label }}</span>
                 <strong class="maint-row__name">{{ alert.message }}</strong>
                 <span class="maint-row__meta">
-                  <span class="mono">{{ alert.id }}</span>
-                  <span>{{ alert.assetId }} · {{ assetName(alert.assetId) }}</span>
-                  <span v-if="alert.recoveredAt">{{ $t('ui.maintenance.alert.recovered_on', { date: fmtDateTime(alert.recoveredAt) }) }}</span>
+                  <span v-if="assetName(alert.assetId)">{{ assetName(alert.assetId) }}</span>
+                  <span v-if="alert.recoveredAt && alert.state !== 'open'">{{ $t('ui.maintenance.alert.recovered_on', { date: fmtDateTime(alert.recoveredAt) }) }}</span>
                 </span>
               </div>
               <div class="maint-row__due">
@@ -807,7 +919,7 @@
               </div>
             </article>
           </div>
-          <div v-if="!alerts.length" class="empty-state maint-empty">
+          <div v-if="!alerts.length && !loading" class="empty-state maint-empty">
             <span class="maint-empty__icon"><app-icon name="shield"></app-icon></span>
             <h3>{{ emptyMessage }}</h3>
             <button type="button" class="text-button" @click="clearFilters">{{ $t('ui.maintenance.empty.remove_filters') }}</button>
@@ -815,7 +927,8 @@
         </div>
 
         <div v-if="pagerVisible" class="maint-pager">
-          <span class="cell-muted">{{ $t('ui.maintenance.pager.range', { loaded: currentPage() ? currentPage().items.length : 0, total: currentPage() ? currentPage().total : 0 }) }}</span>
+          <span v-if="currentPage() && currentPage().items.length >= currentPage().total" class="cell-muted">{{ $t('ui.maintenance.pager.all', { count: currentPage().total }) }}</span>
+          <span v-else class="cell-muted">{{ $t('ui.maintenance.pager.range', { loaded: currentPage() ? currentPage().items.length : 0, total: currentPage() ? currentPage().total : 0 }) }}</span>
           <button v-if="view === 'agenda' && hasMore()" type="button" class="btn btn--ghost btn--small" data-maint-more="plans" :disabled="loading" @click="loadMore">
             <app-icon name="chevron-right"></app-icon> {{ $t('ui.maintenance.load_more') }}
           </button>
@@ -919,6 +1032,7 @@
       fmtDay,
       fmtDateTime,
       money,
+      assetRef,
       plural,
       incidentStateMeta,
       interventionStateMeta,
@@ -937,6 +1051,17 @@
       },
       technicianLabel(id, fallback) {
         return Engine.personName(this.app.people, id) || fallback || T('ui.maintenance.unassigned');
+      },
+      // A follow-up names the person, never the account that signed the action.
+      // The session directory resolves the identifier; a raw login that nobody
+      // can resolve is left out instead of being painted.
+      eventActor(event) {
+        const raw = String((event && event.actor) || '').trim();
+        if (!raw) return '';
+        const users = (this.app.security && this.app.security.users) || [];
+        const match = users.find((user) => user.id === event.actorId) || users.find((user) => user.username === raw);
+        if (match) return match.name || match.username || '';
+        return /\s/.test(raw) ? raw : '';
       },
       command(action, payload) {
         if (!this.incident || this.busy) return;
@@ -993,26 +1118,25 @@
         <nav class="breadcrumbs" :aria-label="$t('ui.incidents.breadcrumb_aria')">
           <a href="#/mantenimiento" @click.prevent="back">{{ $t('ui.incidents.breadcrumb_maintenance') }}</a>
           <app-icon name="chevron-right"></app-icon>
-          <span aria-current="page">{{ incident.id }}</span>
+          <span aria-current="page">{{ $t('ui.incidents.detail.title') }}</span>
         </nav>
         <header class="maint-head maint-head--detail">
           <div class="maint-head__copy">
-            <div class="eyebrow"><span class="maint-badge" :class="'is-' + priorityMeta(incident.priority).tone">{{ priorityMeta(incident.priority).label }}</span> <span class="maint-status" :class="'is-' + incidentStateMeta(incident.status).tone">{{ incidentStateMeta(incident.status).label }}</span> <span class="mono">{{ incident.id }}</span></div>
+            <div class="eyebrow"><span class="maint-badge" :class="'is-' + priorityMeta(incident.priority).tone">{{ priorityMeta(incident.priority).label }}</span> <span class="maint-status" :class="'is-' + incidentStateMeta(incident.status).tone">{{ incidentStateMeta(incident.status).label }}</span></div>
             <h1 id="incident-title">{{ incident.title }}</h1>
             <p v-if="incident.description && incident.description !== incident.title" class="page-sub">{{ incident.description }}</p>
             <dl class="maint-incident__head_meta">
-              <div><dt>{{ $t('ui.maintenance.incident.primary_asset') }}</dt><dd><button type="button" class="maint-link" @click="openAsset(primary.id)">{{ primary.quickCode || primary.id }} · {{ primary.name }}</button></dd></div>
+              <div><dt>{{ $t('ui.maintenance.incident.primary_asset') }}</dt><dd><button type="button" class="maint-link" @click="openAsset(primary.id)">{{ assetRef(primary.quickCode, primary.name) }}</button></dd></div>
               <div><dt>{{ $t('ui.maintenance.field.responsible') }}</dt><dd>{{ technicianLabel(incident.responsiblePersonId, incident.responsibleName) }}</dd></div>
               <div><dt>{{ $t('ui.maintenance.incident.opened') }}</dt><dd class="mono">{{ fmtDay(incident.openedOn) }}</dd></div>
               <div v-if="incident.resolvedAt"><dt>{{ $t('ui.incidents.detail.resolution') }}</dt><dd class="mono">{{ fmtDateTime(incident.resolvedAt) }}</dd></div>
-              <div v-if="incident.costs"><dt>{{ $t('ui.maintenance.incident.cost') }}</dt><dd class="mono">{{ money(incident.costs.total) }}</dd></div>
+              <div v-if="incident.costs && incident.costs.total != null"><dt>{{ $t('ui.maintenance.incident.cost_total') }}</dt><dd class="mono">{{ money(incident.costs.total) }}</dd></div>
             </dl>
           </div>
           <div class="maint-head__actions">
             <button v-if="canEdit && open" type="button" class="btn btn--primary" data-od-id="incident-new-intervention" @click="dialog = true"><app-icon name="plus"></app-icon> {{ $t('ui.maintenance.action.new_intervention') }}</button>
-            <button v-if="canEdit && open && incident.status === 'open'" type="button" class="btn btn--secondary" data-maint-action="acknowledge" :disabled="busy" @click="command('acknowledge')">{{ $t('ui.incidents.detail.acknowledge') }}</button>
+            <button v-if="canEdit && open && incident.status === 'open'" type="button" class="btn btn--secondary" data-maint-action="acknowledge" :disabled="busy" @click="command('acknowledge')">{{ $t('ui.incidents.detail.take') }}</button>
             <button v-if="canEdit && canClose" type="button" :class="['btn', open ? 'btn--secondary' : 'btn--primary']" data-maint-action="close" :disabled="busy" @click="command('close')">{{ $t('ui.incidents.detail.close') }}</button>
-            <button type="button" class="btn btn--ghost" @click="back"><app-icon name="arrow-left"></app-icon> {{ $t('ui.incidents.detail.back') }}</button>
           </div>
         </header>
 
@@ -1024,7 +1148,7 @@
               <p class="eyebrow">{{ $t('ui.incidents.detail.resolution_eyebrow') }}</p>
               <h2 id="incident-resolution-title">{{ $t('ui.incidents.detail.resolution_title') }}</h2>
             </div>
-            <span class="maint-status" :class="preparedState ? 'is-warn' : 'is-neutral'">{{ preparedState ? $t('ui.incidents.detail.resolution_prepared') : $t('ui.incidents.detail.resolution_none') }}</span>
+            <span v-if="preparedState" class="maint-status is-scheduled">{{ $t('ui.incidents.detail.resolution_prepared') }}</span>
           </header>
           <p class="cell-muted">{{ $t('ui.incidents.detail.resolution_lead') }}</p>
           <label class="field">
@@ -1049,7 +1173,7 @@
                 <span class="maint-timeline__dot"></span>
                 <div>
                   <strong>{{ event.label }}</strong>
-                  <span class="mono cell-muted">{{ fmtDateTime(event.at) }}<template v-if="event.actor"> · {{ event.actor }}</template></span>
+                  <span class="mono cell-muted">{{ event.action === 'created' ? fmtDay(incident.openedOn) : fmtDateTime(event.at) }}<template v-if="eventActor(event)"> · {{ eventActor(event) }}</template></span>
                   <p v-if="event.text && !event.text.startsWith(event.label)">{{ event.text }}</p>
                 </div>
               </li>
@@ -1063,14 +1187,14 @@
               <li class="maint-mini-list__item">
                 <span class="maint-mini-list__icon"><app-icon name="alert"></app-icon></span>
                 <div>
-                  <strong>{{ primary.quickCode || primary.id }} · {{ primary.name }}</strong>
+                  <strong>{{ assetRef(primary.quickCode, primary.name) }}</strong>
                   <span class="maint-mini-list__meta">{{ $t('ui.maintenance.incident.primary_asset') }}</span>
                 </div>
               </li>
               <li v-for="asset in affected" :key="asset.id" class="maint-mini-list__item">
                 <span class="maint-mini-list__icon"><app-icon name="activity"></app-icon></span>
                 <div>
-                  <button type="button" class="maint-link maint-mini-list__title" @click="openAsset(asset.id)">{{ asset.quickCode || asset.id }} · {{ asset.name }}</button>
+                  <button type="button" class="maint-link maint-mini-list__title" @click="openAsset(asset.id)">{{ assetRef(asset.quickCode, asset.name) }}</button>
                   <span class="maint-mini-list__meta">{{ $t('ui.incidents.detail.affected') }}</span>
                 </div>
               </li>
@@ -1087,13 +1211,19 @@
               <article v-for="item in interventions" :key="item.id" class="maint-row maint-row--intervention">
                 <div class="maint-row__main">
                   <strong class="maint-row__name">{{ item.title }}</strong>
-                  <span class="maint-row__meta"><span>{{ technicianLabel(item.technicianPersonId, item.technicianName) }}</span><span class="mono">{{ fmtDay(item.occurredOn) }}</span><span>{{ interventionStateMeta(item.status).label }}</span></span>
+                  <span class="maint-row__meta"><span>{{ technicianLabel(item.technicianPersonId, item.technicianName) }}</span><span class="mono">{{ $t('ui.maintenance.incident.intervention_on') }} {{ fmtDay(item.occurredOn) }}</span><span>{{ interventionStateMeta(item.status).label }}</span></span>
                 </div>
-                <div class="maint-row__due"><strong class="mono">{{ money(item.totalCost) }}</strong></div>
+                <!-- The header already totals the cost. With a single
+                     intervention the row would repeat that same figure; the
+                     breakdown appears only when there is more than one line to
+                     add up. -->
+                <div v-if="interventions.length > 1" class="maint-row__due">
+                  <span class="cell-muted">{{ $t('ui.maintenance.incident.cost') }}</span>
+                  <strong class="mono">{{ money(item.totalCost) }}</strong>
+                </div>
               </article>
             </div>
             <p v-else class="cell-muted maint-aside-note">{{ $t('ui.incidents.detail.no_interventions') }}</p>
-            <p class="cell-muted maint-aside-note">{{ $t('ui.incidents.detail.alert_note') }}</p>
           </section>
         </div>
 

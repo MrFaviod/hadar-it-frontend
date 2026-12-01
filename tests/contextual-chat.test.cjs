@@ -331,16 +331,15 @@ test('authorized personal provider writes explicit models and write-only credent
   await control(ui, 'provider-new-personal').props.onClick();
   await fill(ui, 'provider-name', 'Mi proveedor');
   await fill(ui, 'provider-url', 'https://personal.example/v1');
-  assert.equal(control(ui, 'provider-model-selection').props.value, 'auto', 'new providers discover their models by default');
-  await choose(ui, 'provider-model-selection', 'manual');
-  await fill(ui, 'provider-models', 'exact-model-a\nexact-model-b');
+  assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-model-selection'), null, 'new providers do not pick a discovery mode');
+  assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-models'), null, 'no hand-written model list');
   assert.equal(control(ui, 'provider-key').props.type, 'password');
   await fill(ui, 'provider-key', 'fixture-secret-not-readback');
   await control(ui, 'provider-form').props.onSubmit({ preventDefault() {} });
   await ui.settle();
   const saved = ui.calls.find(call => call.path === '/agent/providers' && call.method === 'POST');
   assert.ok(saved, text(ui.mounted.root) + '\n' + ui.errors.map(error => error.stack).join('\n'));
-  assert.deepEqual(saved.body, { name: 'Mi proveedor', scope: 'personal', baseUrl: 'https://personal.example/v1', modelSelection: 'manual', models: ['exact-model-a', 'exact-model-b'], enabled: true, apiKey: 'fixture-secret-not-readback' });
+  assert.deepEqual(saved.body, { name: 'Mi proveedor', scope: 'personal', baseUrl: 'https://personal.example/v1', modelSelection: 'auto', enabled: true, apiKey: 'fixture-secret-not-readback' });
   assert.equal(saved.headers['X-CSRF-Token'], 'fixture-csrf');
   assert.doesNotMatch(text(ui.mounted.root), /fixture-secret-not-readback/);
   assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-key'), null);
@@ -354,18 +353,19 @@ test('global authority stays separate and missing credential storage is a factua
   assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-new-personal'), null);
   await control(ui, 'provider-new-global').props.onClick();
   assert.equal(control(ui, 'provider-key').props.disabled, true);
-  assert.match(text(ui.mounted.root), /ITSM_AI_CREDENTIAL_KEY/);
+  assert.match(text(ui.mounted.root), /Solo se escribe, nunca se muestra/);
   await fill(ui, 'provider-name', 'Global');
   await fill(ui, 'provider-url', 'http://operator-lan/v1');
-  await choose(ui, 'provider-model-selection', 'manual');
-  await fill(ui, 'provider-models', 'operator-model');
+  // A new provider is discovered on save; there is no hand-written list.
+  assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-model-selection'), null);
+  assert.equal(find(ui.mounted.root, node => node.props && node.props.id === 'provider-models'), null);
   await control(ui, 'provider-form').props.onSubmit({ preventDefault() {} });
   await ui.settle();
   const saved = ui.calls.find(call => call.path === '/agent/providers' && call.method === 'POST');
   assert.ok(saved, text(ui.mounted.root) + '\n' + ui.errors.map(error => error.stack).join('\n'));
   assert.equal(saved.body.scope, 'global');
   assert.equal('apiKey' in saved.body, false);
-  assert.match(text(ui.mounted.root), /Falta ITSM_AI_CREDENTIAL_KEY en el servidor/);
+  assert.match(text(ui.mounted.root), /No se pueden guardar claves en este momento/);
   ui.mounted.unmount();
 });
 

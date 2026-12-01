@@ -24,14 +24,83 @@
     props: ['app', 'filters', 'snapshot'],
     computed: {
       model() { return this.snapshot || window.AssetDashboardModel.build(this.app, this.filters); },
-      alertTotal() { return this.model.severity.reduce((total, item) => total + item.count, 0); }
+      alertTotal() { return this.model.severity.reduce((total, item) => total + item.count, 0); },
+      attentionTotal() {
+        const stats = this.model.stats;
+        return Number.isFinite(Number(stats.attentionCount)) ? Number(stats.attentionCount) : (stats.down || 0) + (stats.degraded || 0);
+      },
+      // Severity and acknowledgement are different questions: the card breaks
+      // down by severity, exactly like the list beside it, and the badge never
+      // borrows the "sin reconocer" count for the severity line.
+      alertNote() {
+        const counts = {};
+        this.model.severity.forEach(item => { counts[item.id] = item.count; });
+        const parts = [];
+        if (counts.critica) parts.push(tr('ui.dashboard.kpi_alerts_critical', { count: counts.critica }));
+        if (counts.alta) parts.push(tr('ui.dashboard.kpi_alerts_high', { count: counts.alta }));
+        if (counts.media) parts.push(tr('ui.dashboard.kpi_alerts_medium', { count: counts.media }));
+        if (counts.baja) parts.push(tr('ui.dashboard.kpi_alerts_low', { count: counts.baja }));
+        return parts.join(' · ') || tr('ui.dashboard.kpi_alerts_none');
+      },
+      // A firing alert is a problem the operator can see, so the card counts the
+      // asset once even when the device itself is not being probed.
+      attentionNote() {
+        const stats = this.model.stats;
+        const parts = [];
+        if (Number(stats.down) > 0) parts.push(tr('ui.dashboard.kpi_down_note', { count: stats.down }));
+        if (Number(stats.degraded) > 0) parts.push(tr('ui.dashboard.kpi_degraded_note', { count: stats.degraded }));
+        if (Number(stats.alertOnlyCount) > 0) parts.push(tr('ui.dashboard.kpi_alert_note', { count: stats.alertOnlyCount }));
+        return parts.length ? parts.join(' · ') : tr('ui.dashboard.kpi_attention_none');
+      },
+      coverageNote() {
+        // Every count in this line shares the same denominator, the inventory the
+        // API measured: monitored + not monitored = total, and the readings line
+        // only splits the monitored population.
+        const stats = this.model.stats;
+        const parts = [];
+        // One line, one subtraction: monitored + not monitored = total. Assets
+        // that are monitored but have no reading are named on the availability
+        // card, where the ratio they belong to is visible.
+        if (Number(stats.notMonitored) > 0) parts.push(tr('ui.dashboard.kpi_unmonitored_note', { count: stats.notMonitored }));
+        return parts.join(' · ');
+      },
+      // Availability is measured over the assets that reported an uptime in the
+      // period. The note names that base and how many supervised assets are still
+      // waiting for a reading, so `99,84 %` never floats without a denominator.
+      availabilityBase() {
+        return this.model.rows.filter((row) => row.uptimePct !== null && row.uptimePct !== undefined).length;
+      },
+      // The percentage is the mean of the readings, not a verdict on the park:
+      // the readings that carry an open alert get their own flag beside the
+      // caption, so a full gauge never reads as "everything is fine" while the
+      // next KPI counts two problems.
+      alertedReadings() {
+        const assets = this.model.alertAssets;
+        if (!assets) return 0;
+        return this.model.rows.filter((row) => row.uptimePct !== null && row.uptimePct !== undefined && assets.has(row.asset.id)).length;
+      },
+      readingAlert() {
+        return this.alertedReadings ? tr('ui.dashboard.kpi_reading_alert', { count: this.alertedReadings }) : '';
+      },
+      onlineNote() {
+        const stats = this.model.stats;
+        const base = this.availabilityBase;
+        const parts = [];
+        if (base) parts.push(tr('ui.dashboard.kpi_reading_base', { count: base, total: stats.total }));
+        if (Number(stats.monitoredNoData) > 0) parts.push(tr('ui.dashboard.kpi_no_data_note', { count: stats.monitoredNoData }));
+        // The unmonitored group lives in the next KPI ("Supervisión 8 / 16 ·
+        // 8 sin supervisión"); repeating it here filled four clauses and pushed
+        // the alert flag off the card. The monitored split still closes:
+        // readings + no data = supervised.
+        return parts.join(' · ');
+      }
     },
     methods: { format, periodLabel },
     template: `<div class="noc-kpis" data-od-id="dashboard-kpis">
-      <a href="#/supervision" class="noc-kpi" data-od-id="kpi-availability"><span>{{ $t('ui.dashboard.kpi_availability', { period: periodLabel(filters.period) }) }}</span><strong>{{ format(model.stats.availability) }}<small v-if="model.stats.availability !== null"> %</small></strong><em>{{ $t('ui.dashboard.kpi_monitored', { count: model.stats.monitored }) }}</em></a>
-      <a href="#/supervision/dispositivos" class="noc-kpi" data-od-id="kpi-devices"><span>{{ $t('ui.dashboard.kpi_up') }}</span><strong>{{ model.stats.up }}<small> / {{ model.stats.monitored }}</small></strong><em>{{ $t('ui.dashboard.kpi_unmonitored_note', { count: model.stats.unmonitored }) }}</em></a>
-      <a href="#/supervision/dispositivos" class="noc-kpi noc-kpi--attention" data-od-id="kpi-problems"><span>{{ $t('ui.dashboard.kpi_attention') }}</span><strong>{{ model.stats.down + model.stats.degraded }}</strong><em>{{ $t('ui.dashboard.kpi_attention_detail', { down: model.stats.down, degraded: model.stats.degraded }) }}</em></a>
-      <a href="#/supervision/alertas" class="noc-kpi" data-od-id="kpi-alerts"><span>{{ $t('ui.dashboard.kpi_alerts') }}</span><strong>{{ alertTotal }}</strong><em>{{ $t('ui.dashboard.kpi_alerts_detail', { critical: model.stats.criticalAlerts, unacknowledged: model.stats.unacknowledged }) }}</em></a>
+      <a href="#/supervision" class="noc-kpi" data-od-id="kpi-availability"><span>{{ $t('ui.dashboard.kpi_availability', { period: periodLabel(filters.period) }) }}</span><strong>{{ format(model.stats.availability) }}<small v-if="model.stats.availability !== null"> %</small></strong><em>{{ onlineNote }}<span v-if="readingAlert" class="noc-kpi__flag">{{ readingAlert }}</span></em></a>
+      <a href="#/supervision/dispositivos" class="noc-kpi" data-od-id="kpi-devices"><span>{{ $t('ui.dashboard.kpi_coverage') }}</span><strong>{{ model.stats.monitored }}<small> / {{ model.stats.total }}</small></strong><em>{{ coverageNote }}</em></a>
+      <a href="#/supervision/dispositivos" class="noc-kpi noc-kpi--attention" data-od-id="kpi-problems"><span>{{ $t('ui.dashboard.kpi_attention') }}</span><strong>{{ attentionTotal }}</strong><em>{{ attentionNote }}</em></a>
+      <a href="#/supervision/alertas" class="noc-kpi" data-od-id="kpi-alerts"><span>{{ $t('ui.dashboard.kpi_alerts') }}</span><strong>{{ alertTotal }}</strong><em>{{ alertNote }}</em></a>
     </div>`
   };
   const DashboardWidget = {
@@ -40,14 +109,35 @@
     data() { return { activityKind: '', breakdown: 'category', pointIndex: -1 }; },
     computed: {
       model() { return this.snapshot || window.AssetDashboardModel.build(this.app, this.filters); },
+      // Same base as the KPI note: the percentage is the mean of the assets
+      // that reported a reading, so the gauge names its denominator too.
+      availabilityBase() { return this.model.rows.filter(row => row.uptimePct !== null && row.uptimePct !== undefined).length; },
+      // The gauge names readings, not alerts: this caption and the KPI chip
+      // must count the same population, or the two lines disagree one above
+      // the other.
+      alertedReadings() {
+        const assets = this.model.alertAssets;
+        if (!assets) return 0;
+        return this.model.rows.filter((row) => row.uptimePct !== null && row.uptimePct !== undefined && assets.has(row.asset.id)).length;
+      },
+      attentionTotal() {
+        const stats = this.model.stats;
+        return Number.isFinite(Number(stats.attentionCount)) ? Number(stats.attentionCount) : (stats.down || 0) + (stats.degraded || 0);
+      },
       activity() { return this.model.activity.filter(e => !this.activityKind || e.kind === this.activityKind).slice(0, 8); },
       groups() { return this.breakdown === 'site' ? this.model.bySite : this.model.byCategory; },
       maxGroupTotal() { return Math.max(1, ...this.groups.map(group => group.total)); },
       currentPoint() { const s = this.widget === 'latency' ? this.model.latency : this.model.availability; return s[this.pointIndex < 0 ? s.length - 1 : this.pointIndex]; },
       series() { return this.widget === 'latency' ? this.model.latency : this.model.availability; },
+      // A comparison needs at least two different readings. Three identical
+      // window means are one number drawn three times, not a comparison.
+      windowsComparable() { return this.series.length > 1 && new Set(this.series.map(point => point.value)).size > 1; },
       timeline() { return window.AssetDashboardCharts.isTimeline(this.series); },
       measuredLatency() { return window.AssetDashboardCharts.latencyRows(this.model.rows); },
-      maxLatency() { return Math.max(1, ...this.measuredLatency.map(r => r.latencyMs)); }
+      maxLatency() { return Math.max(1, ...this.measuredLatency.map(r => r.latencyMs)); },
+      // A zero is a count only when the level exists. Printing `0 Media` next
+      // to `1 Crítica` invented a second reading of the same strip.
+      severityRows() { return this.model.severity.filter(item => Number(item.count) > 0); }
     },
     methods: {
       format,
@@ -62,8 +152,29 @@
       },
       alertContext(alert) {
         const name = this.assetName(alert);
-        const state = alert.acknowledgedAt ? tr('ui.dashboard.acknowledged_active') : tr('ui.dashboard.pending_attention');
-        return name ? name + ' · ' + state : state;
+        const level = ((this.model && this.model.severity) || []).find(item => item.id === alert.severity);
+        const state = alert.acknowledgedAt ? tr('ui.dashboard.alert_seen') : tr('ui.dashboard.alert_unseen');
+        // The alert's age starts when it opened. Acknowledgement is a later fact
+        // and the last observation moves with every check; using either as the
+        // clock made this list disagree with Supervisión. The summary carries
+        // the opening instant as `createdAt`.
+        const at = alert.createdAt;
+        const clock = at ? this.alertClock(at) : '';
+        // `desde` names the instant as age, not as the last reading: the
+        // dashboard summary only carries when the alert opened or was
+        // acknowledged, and the two other views show the last observation.
+        const since = clock ? tr('ui.dashboard.alert_since', { when: clock }).replace(' ', '\u00a0') : '';
+        // Severity is written, not only painted on the dot.
+        return [level && level.label, name, state, since].filter(Boolean).join(' · ');
+      },
+      alertClock(value) {
+        if (!value || !window.ItsmI18n) return '';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        const sameDay = date.toDateString() === new Date().toDateString();
+        return window.ItsmI18n.formatDate(date, sameDay
+          ? { hour: '2-digit', minute: '2-digit' }
+          : { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
       },
       when(value) {
         const formatted = value && window.ItsmI18n ? window.ItsmI18n.formatDate(value, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -79,9 +190,11 @@
     },
     template: `<div class="noc-widget-body">
       <template v-if="widget === 'availability' || widget === 'latency'">
-        <div v-if="widget==='availability' && series.length && !timeline" class="ops-window-chart" role="img" :aria-label="series.map(p=>p.label+': '+p.value+'%').join(', ')">
-          <div class="ops-gauge" :style="{'--gauge-value':Math.max(0,Math.min(100,model.stats.availability || 0))+'%'}"><div><strong>{{ format(model.stats.availability) }}<small>%</small></strong><span>{{ periodLabel(filters.period) }}</span></div></div>
-          <div class="ops-window-bars"><div v-for="(point,index) in series" :key="index" class="ops-window-row"><span>{{ point.label }}</span><div><i :style="{width:Math.max(0,Math.min(100,point.value))+'%'}"></i></div><b>{{ format(point.value) }}<small>%</small></b></div><span class="ops-chart-caption">{{ $t('ui.dashboard.window_comparison') }}</span></div>
+        <div v-if="widget==='availability' && series.length && !timeline" class="ops-window-chart" role="img" :aria-label="$t('ui.dashboard.kpi_reading_base', { count: availabilityBase, total: model.stats.total }) + '. ' + series.map(p=>p.label+': '+p.value+'%').join(', ')">
+          <div class="ops-gauge" :style="{'--gauge-value':Math.max(0,Math.min(100,model.stats.availability || 0))+'%'}"><div><strong>{{ format(model.stats.availability) }}<small> %</small></strong></div></div>
+          <div v-if="windowsComparable" class="ops-window-bars"><div v-for="(point,index) in series" :key="index" class="ops-window-row"><span>{{ point.label }}</span><div><i :style="{width:Math.max(0,Math.min(100,point.value))+'%'}"></i></div><b>{{ format(point.value) }}<small>%</small></b></div><span class="ops-chart-caption">{{ $t('ui.dashboard.window_comparison') }}</span></div>
+          <span class="ops-gauge-caption">{{ $t('ui.dashboard.kpi_reading_base', { count: availabilityBase, total: model.stats.total }) }}</span>
+          <span v-if="alertedReadings" class="ops-gauge-caption noc-gauge-alert">{{ $t('ui.dashboard.kpi_reading_alert', { count: alertedReadings }) }}</span>
         </div>
         <div v-else-if="widget==='latency' && measuredLatency.length" class="ops-latency-bars"><a v-for="row in measuredLatency.slice(0,8)" :key="row.asset.id" :href="row.href"><span>{{row.asset.name}}</span><div><i :style="{width:fraction(row.latencyMs,maxLatency)}"></i></div><b>{{format(row.latencyMs)}}<small> {{ $t('ui.dashboard.unit_ms') }}</small></b></a></div>
         <div v-else-if="widget==='latency' && series.length" class="ops-current-reading"><strong>{{format(series[0].value)}}<small> {{ $t('ui.dashboard.unit_ms') }}</small></strong><span>{{ $t('ui.dashboard.current') }}</span></div>
@@ -94,7 +207,7 @@
         <div v-if="widget === 'availability'" class="noc-outages"><h3>{{ $t('ui.dashboard.outages_title', { period: periodLabel(filters.period) }) }}</h3><a v-for="event in model.outages.slice(0,3)" :key="event.id" :href="event.href"><span>{{ event.title }}<small>{{ event.asset.name }}</small></span><time>{{ when(event.at) }}</time></a><p v-if="!model.outages.length" class="noc-empty">{{ $t('ui.dashboard.outages_empty') }}</p></div>
       </template>
       <template v-else-if="widget === 'alerts'">
-        <div class="noc-severity"><a v-for="item in model.severity" :key="item.id" href="#/supervision/alertas" :class="'noc-severity--'+item.id"><strong>{{ item.count }}</strong><span>{{ item.label }}</span><i :style="{width:fraction(item.count,model.activeAlerts.length)}"></i></a></div>
+        <div class="noc-severity"><a v-for="item in severityRows" :key="item.id" href="#/supervision/alertas" :class="'noc-severity--'+item.id"><strong>{{ item.count }}</strong><span>{{ item.label }}</span><i :style="{width:fraction(item.count,model.activeAlerts.length)}"></i></a></div>
         <div class="noc-alert-list"><a v-for="alert in model.activeAlerts.slice().sort((a,b)=>appAlertRank(b)-appAlertRank(a)).slice(0,4)" :key="alert.id" :href="'#/supervision/alerta/'+encodeURIComponent(alert.id)" :data-od-id="'dashboard-alert-'+alert.id"><span class="noc-alert-dot" :class="'noc-alert-dot--'+severityTone(alert.severity)"></span><span><b>{{ alert.title || alert.description }}</b><small>{{ alertContext(alert) }}</small></span><app-icon name="chevron-right"></app-icon></a></div>
         <p v-if="!model.activeAlerts.length" class="noc-empty">{{ $t('ui.dashboard.alerts_empty') }}</p>
         <a class="noc-text-link" href="#/supervision/alertas">{{ $t('ui.dashboard.all_alerts') }} <app-icon name="arrow-right"></app-icon></a>
@@ -124,12 +237,12 @@
       </template>
       <template v-else-if="widget === 'inventory'">
         <div class="noc-inventory"><a href="#/inventario"><strong>{{ model.inventory.total }}</strong><span>{{ $t('ui.dashboard.inventory_records') }}</span></a><a href="#/inventario"><strong>{{ model.inventory.active }}</strong><span>{{ $t('ui.dashboard.inventory_active') }}</span></a><a href="#/inventario"><strong>{{ model.inventory.unassigned }}</strong><span>{{ $t('ui.dashboard.inventory_unassigned') }}</span></a></div>
-        <div v-if="model.inventory.attention.length" class="noc-inventory-attention"><h3>{{ $t('ui.dashboard.inventory_attention') }}</h3><a v-for="item in model.inventory.attention" :key="item.assetId" :href="'#/activo/'+encodeURIComponent(item.assetId)"><span>{{ item.assetName }}<small>{{ item.assetCode || '' }} · {{ item.status }}</small></span></a></div><a class="noc-text-link" href="#/inventario">{{ $t('ui.dashboard.inventory_open') }} <app-icon name="arrow-right"></app-icon></a>
+        <div v-if="model.inventory.attention.length" class="noc-inventory-attention"><h3>{{ $t('ui.dashboard.inventory_attention') }}</h3><a v-for="item in model.inventory.attention" :key="item.assetId" :href="'#/activo/'+encodeURIComponent(item.assetId)"><span>{{ item.assetName }}<small><template v-if="item.assetCode">{{ item.assetCode }}</template><template v-if="item.assetCode && item.statusLabel"> · </template><template v-if="item.statusLabel">{{ item.statusLabel }}</template></small></span></a></div><a class="noc-text-link" href="#/inventario">{{ $t('ui.dashboard.inventory_open') }} <app-icon name="arrow-right"></app-icon></a>
       </template>
       <template v-else-if="widget === 'incidents'">
-        <div class="noc-alert-list"><a v-for="item in model.incidents" :key="item.id" :href="'#/mantenimiento/incidente/'+encodeURIComponent(item.id)" :data-od-id="'dashboard-incident-'+item.id"><span class="noc-alert-dot" :class="'noc-alert-dot--'+severityTone(item.severity)"></span><span><b>{{ item.title }}</b><small>{{ item.assetName || $t('ui.dashboard.no_asset') }} · {{ item.status }}</small></span><app-icon name="chevron-right"></app-icon></a></div>
+        <div class="noc-alert-list"><a v-for="item in model.incidents" :key="item.id" :href="'#/mantenimiento/incidente/'+encodeURIComponent(item.id)" :data-od-id="'dashboard-incident-'+item.id"><span class="noc-alert-dot" :class="'noc-alert-dot--'+severityTone(item.severity)"></span><span><b>{{ item.title }}</b><small>{{ item.assetName || $t('ui.dashboard.no_asset') }}<template v-if="item.statusLabel"> · {{ item.statusLabel }}</template></small></span><app-icon name="chevron-right"></app-icon></a></div>
         <p v-if="!model.incidents.length" class="noc-empty">{{ $t('ui.dashboard.incidents_empty') }}</p>
-        <a class="noc-text-link" href="#/mantenimiento">{{ $t('ui.dashboard.open_maintenance') }} <app-icon name="arrow-right"></app-icon></a>
+        <a class="noc-text-link" href="#/mantenimiento">{{ $t('ui.dashboard.open_incidents') }} <app-icon name="arrow-right"></app-icon></a>
       </template>
     </div>`
   };

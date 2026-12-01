@@ -62,15 +62,15 @@
       },
       planPresets() {
         const seen = [];
-        if (!this.installed) {
-          (Data.plans || []).forEach((plan) => {
-            if (seen.indexOf(plan.src) === -1) seen.push(plan.src);
-          });
-        }
-        this.plans.forEach((plan) => {
-          if (seen.indexOf(plan.src) === -1) seen.push(plan.src);
-        });
-        return seen;
+        const presets = [];
+        const add = (plan) => {
+          if (!plan || !plan.src || seen.indexOf(plan.src) !== -1) return;
+          seen.push(plan.src);
+          presets.push({ src: plan.src, name: plan.name || plan.src });
+        };
+        if (!this.installed) (Data.plans || []).forEach(add);
+        this.plans.forEach(add);
+        return presets;
       },
       stats() {
         return Engine.counts(this.source, {});
@@ -240,9 +240,6 @@
           <div>
             <p class="eyebrow">{{ $t('ui.map.settings.eyebrow') }}</p>
             <h1>{{ $t('ui.map.settings.title') }}</h1>
-            <p class="map-config__lead">
-              {{ $t('ui.map.settings.lead') }}
-            </p>
           </div>
           <button type="button" class="btn btn--secondary btn--small" data-od-id="map-settings-open" @click="openExplorer">
             <app-icon name="map-pin"></app-icon> {{ $t('ui.map.settings.open_explorer') }}
@@ -250,22 +247,18 @@
         </header>
 
         <p v-if="notice" class="map-config__notice" role="status">{{ notice }}</p>
-        <p v-if="installed" class="map-config__hint" data-od-id="map-settings-server-notice">
-          <app-icon name="info"></app-icon>
-          {{ $t('ui.organization.config.map_notice') }}
-        </p>
 
         <section class="map-config__card" data-od-id="map-settings-sites">
           <header class="map-config__card-head">
             <h2>{{ $t('ui.map.settings.sites_title') }}</h2>
-            <p>{{ $t('ui.map.settings.sites_lead', { sites: stats.sites, buildings: stats.buildings }) }}</p>
+            <p>{{ $t('ui.map.settings.sites_lead', { sites: stats.sites }) }}</p>
           </header>
           <div class="map-config__sites">
             <form v-for="site in sites" :key="site.id" class="map-site-form" @submit.prevent="saveSite(site.id)">
               <h3>{{ site.label }}</h3>
-              <p class="map-site-form__hint mono">{{ site.geo ? site.geo.city + ' · ' + site.geo.region : '' }}</p>
-              <p v-if="installed" class="map-site-form__readonly mono">
-                {{ geoDraft[site.id].lat }} · {{ geoDraft[site.id].lng }} · {{ geoDraft[site.id].address }}
+              <p v-if="site.geo" class="map-site-form__hint mono">{{ site.geo.city }} · {{ site.geo.region }}</p>
+              <p v-if="installed" class="map-site-form__readonly">
+                {{ geoDraft[site.id].address || $t('ui.map.settings.no_address') }}
               </p>
               <template v-if="!installed">
               <label class="map-field">
@@ -295,7 +288,6 @@
           <header class="map-config__card-head map-config__card-head--row">
             <div>
               <h2>{{ $t('ui.map.settings.plans_title') }}</h2>
-              <p>{{ $t('ui.map.settings.plans_lead') }}</p>
             </div>
             <button v-if="!installed" type="button" class="btn btn--primary btn--small" data-od-id="map-settings-add-plan" @click="openPlanDialog">
               <app-icon name="plus"></app-icon> {{ $t('ui.map.action.add_plan') }}
@@ -313,6 +305,13 @@
                 </tr>
               </thead>
               <tbody>
+                <tr v-if="!plans.length">
+                  <td colspan="5" class="map-plan-table__empty">
+                    <p>{{ $t('ui.map.settings.plans_empty') }}</p>
+                    <a v-if="installed" class="text-button" href="#/configuracion/sedes">{{ $t('ui.map.settings.assign_in_sites') }}</a>
+                    <button v-else type="button" class="text-button" @click="openPlanDialog">{{ $t('ui.map.action.add_plan') }}</button>
+                  </td>
+                </tr>
                 <tr v-for="plan in plans" :key="plan.id">
                   <td>
                     <span class="map-plan-table__name">{{ plan.name }}</span>
@@ -347,20 +346,20 @@
               </tbody>
             </table>
           </div>
-          <p class="map-config__hint">
+          <p v-if="plans.length" class="map-config__hint">
             <app-icon name="info"></app-icon>
-            {{ $t('ui.map.settings.plans_note') }}
+            {{ $t('ui.map.settings.plans_hint') }}
           </p>
         </section>
 
         <section class="map-config__card" data-od-id="map-settings-prefs">
           <header class="map-config__card-head">
             <h2>{{ $t('ui.map.settings.prefs_title') }}</h2>
-            <p>{{ $t('ui.map.settings.prefs_lead') }}</p>
           </header>
           <div class="map-config__prefs">
             <fieldset class="map-layers__group">
               <legend>{{ $t('ui.map.pref.base') }}</legend>
+              <p class="map-config__hint">{{ $t('ui.map.pref.base_hint') }}</p>
               <label class="map-radio">
                 <input type="radio" name="settings-base" value="esquema" :checked="prefs.base === 'esquema'"
                        @change="setPref('base', 'esquema')">
@@ -445,13 +444,13 @@
             </label>
             <label class="map-field">
               <span>{{ $t('ui.map.dialog.file') }}</span>
-              <input type="file" accept=".svg,image/*" @change="pickPlanFile">
+              <input type="file" accept="image/*" @change="pickPlanFile">
             </label>
             <label class="map-field">
               <span>{{ $t('ui.map.dialog.preset') }}</span>
               <select v-model="planDialog.src">
                 <option value="">{{ $t('ui.map.dialog.no_file') }}</option>
-                <option v-for="preset in planPresets" :key="preset" :value="preset">{{ preset }}</option>
+                <option v-for="preset in planPresets" :key="preset.src" :value="preset.src">{{ preset.name }}</option>
               </select>
             </label>
             <p v-if="planDialog.error" class="map-config__error" role="alert">{{ planDialog.error }}</p>

@@ -37,10 +37,10 @@ test('extension frame protocol errors follow the active locale', () => {
   const badPath = () => frameApi.validatedFrontendUrl('https://itsm.example/evil.js', binding);
 
   sandbox.window.ItsmI18n.setLocale('es');
-  assert.throws(badPath, /no es la declarada por el host/);
+  assert.throws(badPath, /La extensión no corresponde\. Recarga la página\./);
 
   sandbox.window.ItsmI18n.setLocale('en');
-  assert.throws(badPath, /not the path declared by the host/);
+  assert.throws(badPath, /The extension does not match\. Reload the page\./);
   assert.throws(
     () => frameApi.validatedFrontendUrl('', binding),
     /does not publish a valid frontend module/

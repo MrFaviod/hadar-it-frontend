@@ -72,7 +72,7 @@
   };
   const SearchSettings = {
     props: { app: { type: Object, required: true } },
-    data() { return { status: null, busy: false, error: '', feedback: '', epoch: 0, controller: null }; },
+    data() { return { status: null, busy: false, error: '', feedback: '', confirmRebuild: false, epoch: 0, controller: null }; },
     watch: {
       'app.activeUserId'() { this.clear(); if (this.app.authenticated) this.refresh(); },
       'app.authenticated'(value) { this.clear(); if (value) this.refresh(); }
@@ -80,9 +80,23 @@
     mounted() { this.refresh(); },
     beforeUnmount() { this.clear(); },
     methods: {
-      clear() { this.epoch += 1; this.controller?.abort(); this.controller = null; this.status = null; this.busy = false; this.error = ''; this.feedback = ''; },
+      clear() { this.epoch += 1; this.controller?.abort(); this.controller = null; this.status = null; this.busy = false; this.error = ''; this.feedback = ''; this.confirmRebuild = false; },
       refresh() { return this.load(); },
-      submit(action) { if (!this.app.can('config.general') || !['sync', 'rebuild'].includes(action)) return; return this.load(action); },
+      submit(action) { if (!this.app.can('config.general') || !['sync', 'rebuild'].includes(action)) return; this.confirmRebuild = false; return this.load(action); },
+      // `status` is the index contract; `status.status` is its internal state
+      // word (`idle`, `indexing`). The screen reports what the person can act
+      // on, in Spanish, and never prints the internal word or the engine name.
+      stateLabel(status) {
+        if (!status) return '';
+        if (!status.configured) return tr('ui.search.health_direct');
+        return status.available ? tr('ui.search.health_current') : tr('ui.search.health_unavailable');
+      },
+      when(value) {
+        if (!value) return '';
+        const date = value instanceof Date ? value : new Date(value);
+        if (isNaN(date.getTime())) return String(value);
+        try { return window.ItsmI18n.formatDate(date, { dateStyle: 'medium', timeStyle: 'short' }); } catch (error) { return String(value); }
+      },
       async load(action) {
         this.controller?.abort();
         const epoch = ++this.epoch, owner = this.app.activeUserId;
@@ -104,11 +118,12 @@
         } finally { if (current()) { this.busy = false; this.controller = null; } }
       }
     },
-    template: `<section class="config-section" aria-labelledby="search-settings-title" data-od-id="search-settings">
+    template: `<section v-if="busy || error || (status && (status.configured || status.lastError))" class="config-section" aria-labelledby="search-settings-title" data-od-id="search-settings">
       <header class="config-section__head"><div><h2 id="search-settings-title">{{ $t('ui.search.settings_title') }}</h2></div></header>
       <p v-if="busy" role="status">{{ $t('ui.search.settings_loading') }}</p><p v-if="error" class="field__error" role="alert">{{error}}</p><p v-if="feedback" role="status">{{feedback}}</p>
-      <dl v-if="status" class="config-status-grid"><div><dt>{{ $t('ui.search.field_engine') }}</dt><dd>{{status.configured ? 'Meilisearch' : 'SQL'}}</dd></div><div><dt>{{ $t('ui.search.field_state') }}</dt><dd>{{status.configured ? (status.available ? $t('ui.search.state_available') : $t('ui.search.state_unavailable')) : $t('ui.search.state_sql')}} · {{status.status}}</dd></div><div><dt>{{ $t('ui.search.field_documents') }}</dt><dd>{{status.documentCount}}</dd></div><div><dt>{{ $t('ui.search.field_pending') }}</dt><dd>{{status.pending}}</dd></div><div><dt>{{ $t('ui.search.field_last_sync') }}</dt><dd>{{status.lastSyncAt || $t('ui.search.never_synced')}}</dd></div><div><dt>{{ $t('ui.search.field_last_rebuild') }}</dt><dd>{{status.lastRebuildAt || $t('ui.search.never_rebuilt')}}</dd></div><div v-if="status.lastError"><dt>{{ $t('ui.search.field_last_error') }}</dt><dd>{{status.lastError}}</dd></div></dl>
-      <div class="config-form-foot"><button type="button" class="btn btn--secondary" :disabled="busy" @click="refresh">{{ $t('ui.search.refresh') }}</button><template v-if="app.can('config.general')"><button type="button" class="btn btn--secondary" :disabled="busy || !status?.configured" @click="submit('sync')">{{ $t('ui.search.sync') }}</button><button type="button" class="btn btn--secondary" :disabled="busy || !status?.configured" @click="submit('rebuild')">{{ $t('ui.search.rebuild') }}</button></template></div>
+      <dl v-if="status" class="config-status-grid"><div><dt>{{ $t('ui.search.field_state') }}</dt><dd>{{ stateLabel(status) }}</dd></div><div v-if="status.lastError"><dt>{{ $t('ui.search.field_last_error') }}</dt><dd>{{ status.lastError }}</dd></div><template v-if="status.configured"><div><dt>{{ $t('ui.search.field_documents') }}</dt><dd>{{ status.documentCount }}</dd></div><div v-if="status.pending"><dt>{{ $t('ui.search.field_pending') }}</dt><dd>{{ status.pending }}</dd></div><div><dt>{{ $t('ui.search.field_last_sync') }}</dt><dd>{{ status.lastSyncAt ? when(status.lastSyncAt) : $t('ui.search.never_synced') }}</dd></div><div v-if="status.lastRebuildAt"><dt>{{ $t('ui.search.field_last_rebuild') }}</dt><dd>{{ when(status.lastRebuildAt) }}</dd></div></template></dl>
+      <div v-if="app.can('config.general') && status?.configured" class="config-form-foot"><button type="button" class="btn btn--secondary" :disabled="busy" @click="submit('sync')">{{ $t('ui.search.sync_now') }}</button><button type="button" class="text-button text-button--danger" :disabled="busy" @click="confirmRebuild = true">{{ $t('ui.search.rebuild') }}</button></div>
+      <div v-if="confirmRebuild" class="config-note" role="alert"><app-icon name="alert"></app-icon><p>{{ $t('ui.search.rebuild_confirm') }}</p><div class="config-row-actions"><button type="button" class="btn btn--danger btn--small" :disabled="busy" @click="submit('rebuild')">{{ $t('ui.search.rebuild_confirm_yes') }}</button><button type="button" class="btn btn--ghost btn--small" @click="confirmRebuild = false">{{ $t('ui.common.cancel') }}</button></div></div>
     </section>`
   };
   window.AssetSearchViews={SearchPalette, SearchSettings};

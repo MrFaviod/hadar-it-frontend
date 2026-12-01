@@ -12,6 +12,7 @@ export type Translator = (key: string, params?: Record<string, string | number>)
 export const PLACEHOLDER_KEY = 'ui.i18n.text_unavailable';
 
 const SOURCE_LOCALE = 'es';
+const DISPLAY_DEFAULT = 'en';
 const SUPPORTED = ['es', 'en'];
 const STORAGE_KEY = 'itsm.locale';
 
@@ -27,14 +28,65 @@ function preferred(): string {
   try {
     const stored = normalize(window.localStorage.getItem(STORAGE_KEY));
     if (stored) return stored;
-  } catch { /* a blocked storage keeps the default */ }
-  const declared = normalize(typeof document === 'undefined' ? null : document.documentElement.lang);
-  if (declared) return declared;
+  } catch { /* a blocked storage falls through to the browser language */ }
+  // Same order as the login (assets/js/i18n.js browserLocale): the visitor's
+  // own language list before the display default.
+  const nav = typeof navigator !== 'undefined' ? navigator : null;
+  const list = nav ? (nav.languages?.length ? nav.languages : [nav.language]) : [];
+  for (const entry of list) {
+    const tag = normalize(entry);
+    if (tag) return tag;
+  }
+  return DISPLAY_DEFAULT;
+}
+
+/** The language the wizard displays right now. */
+export function displayLocale(): string {
+  return preferred();
+}
+
+/**
+ * A model id read as a product name: ``modelo-rapido`` is «Modelo Rápido».
+ * The accent comes back for the Spanish words the ids usually carry; an id
+ * that already carries a version, digit or capital (``gpt-4o-mini``,
+ * ``Claude-3-5-Sonnet``) is kept verbatim: it is a name, not a phrase.
+ */
+const ACCENTED_WORDS: Record<string, string> = {
+  rapido: 'rápido',
+  rapida: 'rápida',
+  basico: 'básico',
+  basica: 'básica',
+  pequeno: 'pequeño',
+  pequena: 'pequeña',
+};
+
+export function modelLabel(id: string | null): string {
+  const value = (id ?? '').trim();
+  if (!value || /[\dA-Z]/.test(value)) return value;
+  return value
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => {
+      const word = ACCENTED_WORDS[part.toLowerCase()] ?? part;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+/**
+ * A person's explicit choice: it is saved where the login and the app already
+ * read it, the document announces it, and a fresh translator is loaded without
+ * remounting the wizard.
+ */
+export function setLocale(tag: string): Promise<Translator | null> {
+  const next = normalize(tag) ?? DISPLAY_DEFAULT;
   try {
-    const navigatorTag = normalize(navigator.language);
-    if (navigatorTag) return navigatorTag;
-  } catch { /* no navigator: the source locale wins */ }
-  return SOURCE_LOCALE;
+    window.localStorage.setItem(STORAGE_KEY, next);
+  } catch { /* the choice still applies to this page load */ }
+  if (typeof document !== 'undefined') document.documentElement.lang = next;
+  pending = undefined;
+  pendingLocale = undefined;
+  return loadTranslator();
 }
 
 async function catalog(tag: string): Promise<Catalog | null> {
@@ -50,10 +102,13 @@ async function catalog(tag: string): Promise<Catalog | null> {
 }
 
 let pending: Promise<Translator | null> | undefined;
+let pendingLocale: string | undefined;
 
 export function loadTranslator(): Promise<Translator | null> {
-  return pending ??= (async () => {
-    const locale = preferred();
+  const locale = preferred();
+  if (pending && pendingLocale === locale) return pending;
+  pendingLocale = locale;
+  pending = (async () => {
     const [primary, source] = await Promise.all([
       catalog(locale),
       locale === SOURCE_LOCALE ? Promise.resolve(null) : catalog(SOURCE_LOCALE),
@@ -73,4 +128,5 @@ export function loadTranslator(): Promise<Translator | null> {
         (name in params ? String(params[name]) : match));
     };
   })();
+  return pending;
 }

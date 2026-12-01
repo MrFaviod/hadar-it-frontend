@@ -40,7 +40,7 @@ with sync_playwright() as p:
     # The verified wizard offers the finish step after a green verification.
     finish = page.locator('[data-setup-finish]')
     expect(finish).to_be_visible(timeout=20000)
-    expect(page.get_by_role('heading', name='Instalación lista para finalizar')).to_be_focused()
+    expect(page.get_by_role('heading', name='Todo listo para finalizar')).to_be_focused()
 
     # The preview is the service's sanitized report, read before confirming.
     preview = page.locator('[data-setup-finish-report]')

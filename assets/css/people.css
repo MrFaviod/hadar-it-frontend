@@ -11,6 +11,18 @@
   gap: 16px;
 }
 
+/* The people directory shows three metrics in server mode; keep the strip filled. */
+@media (min-width: 1101px) {
+  .people-page .stats-strip--three {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1100px) {
+  .people-page .stats-strip--three .stat:last-child {
+    grid-column: 1 / -1;
+  }
+}
+
 .people-table-panel {
   overflow-x: auto;
 }
@@ -109,6 +121,7 @@
 .quick-action--danger .od-icon {
   color: var(--danger-600);
 }
+
 .quick-action--danger:hover {
   border-color: #efc4bf;
   background: var(--danger-050);
@@ -156,6 +169,39 @@
   margin-top: 6px;
   color: var(--muted);
   font-size: 13.5px;
+}
+.person-head__line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 4px;
+}
+.person-head__site::before {
+  content: '·';
+  margin-right: 4px;
+}
+@media (max-width: 600px) {
+  .person-head__line {
+    flex-direction: column;
+    row-gap: 2px;
+  }
+  .person-head__site {
+    display: block;
+  }
+  .person-head__site::before {
+    display: none;
+  }
+}
+.person-assets__table .type-tag {
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* The code is a second line under the name, never glued to it: the shared
+   .asset-code is inline-flex for inventory rows, which reads as one token. */
+.person-assets__table .asset-code {
+  display: block;
+  margin-top: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .person-head__actions {
   display: flex;
@@ -265,11 +311,15 @@
 .person-assets__table {
   margin-top: 2px;
 }
-.person-assets__table .asset-table th:nth-child(1) { width: 35%; }
-.person-assets__table .asset-table th:nth-child(2) { width: 15%; }
-.person-assets__table .asset-table th:nth-child(3) { width: 22%; }
-.person-assets__table .asset-table th:nth-child(4) { width: 12%; }
-.person-assets__table .asset-table th:nth-child(5) { width: 16%; }
+@media (min-width: 1101px) {
+  .person-assets__table { table-layout: fixed; }
+  .person-assets__table .asset-table th:nth-child(1) { width: 23%; }
+  .person-assets__table .asset-table th:nth-child(2) { width: 19%; }
+  .person-assets__table .asset-table th:nth-child(3) { width: 18%; }
+  .person-assets__table .asset-table th:nth-child(4) { width: 14%; }
+  .person-assets__table .asset-table th:nth-child(5) { width: 26%; }
+  .person-assets__table .quick-actions { flex-wrap: nowrap; }
+}
 
 .person-assets__cards {
   display: grid;
@@ -707,3 +757,31 @@
     align-items: flex-start;
   }
 }
+
+/* El departamento es una etiqueta legible, no un identificador de sistema:
+   su nombre real no se fuerza a mayúsculas y se recorta con puntos suspensivos
+   cuando la columna se queda corta (390 px), sin empujar a Sede. */
+.people-table .type-tag {
+  max-width: 100%;
+  text-transform: none;
+  letter-spacing: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.people-table td .type-tag {
+  display: inline-flex;
+}
+/* Los filtros muestran la opción completa; el texto largo se recorta dentro y
+   nunca ensancha la barra ni la página. */
+#people-department-filter,
+#people-site-filter {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+@media (min-width: 600px) {
+  #people-department-filter,
+  #people-site-filter {
+    min-width: 11rem;
+  }
+}
+

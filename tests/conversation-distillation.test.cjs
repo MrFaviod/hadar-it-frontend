@@ -267,15 +267,12 @@ test('the configuration action is a real route to IA settings and disappears wit
   assert.equal(findById(ui.mount.root, 'conversation-config'), null);
 });
 
-test('an installation without engines keeps a disabled provider and one actionable configuration path', async () => {
+test('an installation without engines hides the empty picker and offers one configuration path', async () => {
   const ui = surface({ engines: { instances: [], preference: { instanceId: '', model: '' } } });
   await ui.settle();
-  const provider = findById(ui.mount.root, 'conversation-provider');
-  assert.ok(provider);
-  assert.equal(provider.props.disabled, true);
-  assert.deepEqual(optionsOf(provider).map(option => vnodeText(option).trim()), ['Sin configurar']);
-  assert.equal(findById(ui.mount.root, 'conversation-model').props.disabled, true);
-  assert.ok(findById(ui.mount.root, 'conversation-config'));
+  assert.equal(findById(ui.mount.root, 'conversation-provider'), null, 'no empty assistant picker is shown');
+  assert.ok(findById(ui.mount.root, 'conversation-config'), 'the configuration path stays reachable');
+  assert.ok(findById(ui.mount.root, 'conversation-setup'), 'the composer states what is missing');
   assert.doesNotMatch(vnodeText(ui.mount.root), /El servidor no anunció motores/);
 });
 

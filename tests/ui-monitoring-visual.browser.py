@@ -1563,7 +1563,7 @@ def run_settings(page, shots, state):
         page, shots, 'mon-settings', 'supervision-overrides', 'es', 1440, 'light',
         'per-asset exception form: canonical asset directory, target and credential hints',
         lambda: (
-            f'options={page.locator("#mon-asset-options option").count()}'
+            f'options={page.locator("#mon-override-asset option").count()}'
             f' fields={page.locator(".mon-exception-form .field").count()}'
             f' submit={visible_text(page, ".mon-exception-form .btn--primary")}'
         ),

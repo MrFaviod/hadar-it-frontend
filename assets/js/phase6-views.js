@@ -1546,7 +1546,7 @@
             <p class="eyebrow">{{ $t('ui.phase6.attachments.eyebrow') }}</p>
             <h2 id="phase6-attachments-title">{{ $t('ui.phase6.attachments.title') }}</h2>
           </div>
-          <span class="mono info-panel__meta">{{ $t('ui.phase6.attachments.count', { count: items.length }) }}</span>
+          <span v-if="items.length" class="mono info-panel__meta">{{ $t('ui.phase6.attachments.count', { count: items.length }) }}</span>
         </header>
         <div v-if="canEdit" class="phase6-grid phase6-grid--upload">
           <label class="field">
@@ -1555,10 +1555,11 @@
               <option v-for="value in categories" :key="value" :value="value">{{ categoryLabel(value) }}</option>
             </select>
           </label>
-          <label class="field">
+          <div class="field">
             <span class="field__label">{{ $t('ui.phase6.attachments.file') }}</span>
-            <input class="input-shell" type="file" :disabled="busy" @change="upload">
-          </label>
+            <input id="phase6-attachment-file" class="sr-only" type="file" :disabled="busy" @change="upload">
+            <label class="btn btn--secondary" for="phase6-attachment-file">{{ $t('ui.phase6.attachments.attach') }}</label>
+          </div>
         </div>
         <p v-if="message" class="config-note" role="status">{{ message }}</p>
         <p v-if="state.loading" class="config-note" role="status">{{ $t('ui.phase6.attachments.loading') }}</p>

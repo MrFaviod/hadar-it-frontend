@@ -82,7 +82,7 @@ test('the forms panel prefix hint does not promise a fixed code order', async ()
 
   assert.doesNotMatch(text, /CEN-001/, 'no hardcoded type-first sample: ' + text);
   assert.doesNotMatch(text, /(por ejemplo|for example)/i, 'no sample that implies a fixed order: ' + text);
-  assert.match(text, /(orden configurado|configured order)/i, 'the hint defers to the configured order: ' + text);
+  assert.match(text, /Campos y código rápido por categoría/i, 'the hint defers to the configured order: ' + text);
 });
 
 test('the identity panel shows server rules and never exposes the environment switch', async () => {
@@ -101,7 +101,7 @@ test('the identity panel shows server rules and never exposes the environment sw
 
   const before = app.assetAdmin.operations.mode;
   assert.equal(app.setOperationsMode(before === 'production' ? 'development' : 'production'), false);
-  assert.match(app.lastToast, /servidor/i);
+  assert.match(app.lastToast, /^Entorno: /);
   assert.equal(app.assetAdmin.operations.mode, before, 'the local demo mode is not rewritten');
 });
 
@@ -113,17 +113,14 @@ function panelText(mounted) {
   return nodeText(mounted.root).replace(/\s+/g, ' ');
 }
 
-test('the identity panel states the server environment heading once', async () => {
+test('the identity panel does not print the server environment', async () => {
   const { c, app, mount } = setup();
   stubFetch(c, configAware(() => json({})));
   await ready(app);
   const text = panelText(mount('AssetIdentityPanel', { app }));
 
-  assert.equal(
-    (text.match(/Entorno del servidor/g) || []).length,
-    1,
-    'the section heading is not repeated as a definition label',
-  );
+  assert.equal(text.includes('Entorno del servidor'), false, 'the environment is not configurable, so it is not shown');
+  assert.equal(text.includes(app.inventoryEnvironmentLabel()), false, 'no environment value is printed either');
 });
 
 test('the quick code example caption does not promise a fixed order', async () => {
@@ -132,7 +129,7 @@ test('the quick code example caption does not promise a fixed order', async () =
   await ready(app);
   const text = panelText(mount('AssetIdentityPanel', { app }));
 
-  assert.match(text, /Prefijo, sede y correlativo/);
+  assert.match(text, /Prefijo, sede y número/);
   assert.equal(text.includes('Tipo \u00b7 sede'), false, 'the caption states no fixed order');
 });
 

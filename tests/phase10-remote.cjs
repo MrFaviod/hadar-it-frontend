@@ -51,6 +51,9 @@ test('late remote save cannot revive asset state or success after identity repla
   let resolve;
   stubFetch(c, () => new Promise((done) => { resolve = done; }));
   const pending = app.saveAssetConfig();
+  // The four-in-flight budget defers the dispatch one turn: send it under the
+  // first identity, then replace the session the response would revive.
+  await new Promise((done) => setImmediate(done));
   app.clearInventoryState();
   app.assetConfig.open = false;
   resolve(json(dto({ technical: { anydeskId: '987654321' } })));

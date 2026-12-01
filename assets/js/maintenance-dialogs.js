@@ -46,14 +46,12 @@
   };
 
   function planStatusLabel(status) {
-    return PLAN_STATUS_LABELS[status] || status || T('ui.maintenance.no_status');
+    return PLAN_STATUS_LABELS[status] || T('ui.maintenance.no_status');
   }
 
   function money(value) {
     if (value === null || value === undefined || value === '') return '—';
-    return window.ItsmI18n
-      ? window.ItsmI18n.amount(value, { maximumFractionDigits: 2 })
-      : String(Number(value) || 0);
+    return window.ItsmI18n ? window.ItsmI18n.amount(value) : String(Number(value) || 0);
   }
 
   function addDays(day, amount) {
@@ -365,8 +363,7 @@
         <div v-if="contextIncident || contextPlan" class="maint-modal-context">
           <span class="maint-modal-context__icon"><app-icon name="activity"></app-icon></span>
           <div>
-            <strong>{{ contextIncident ? $t('ui.maintenance.dialog.linked_incident', { id: contextIncident }) : $t('ui.maintenance.dialog.linked_plan') }}</strong>
-            <span class="mono">{{ contextPlan || '' }}</span>
+            <strong>{{ contextIncident ? $t('ui.maintenance.dialog.linked_incident') : $t('ui.maintenance.dialog.linked_plan') }}</strong>
           </div>
         </div>
 
@@ -388,7 +385,7 @@
             <ul v-if="assetResults.length" class="maint-picker__results" role="listbox">
               <li v-for="asset in assetResults" :key="asset.id">
                 <button type="button" class="maint-picker__option" @click="chooseAsset(asset)">
-                  <strong>{{ asset.quickCode || asset.id }}</strong> · {{ asset.name }} <span class="cell-muted">{{ asset.category }}</span>
+                  <strong>{{ asset.name || asset.quickCode }}</strong><template v-if="asset.quickCode"> · <span class="mono">{{ asset.quickCode }}</span></template>
                 </button>
               </li>
             </ul>
@@ -682,7 +679,7 @@
             </div>
             <ul v-if="assetResults.length" class="maint-picker__results" role="listbox">
               <li v-for="asset in assetResults" :key="asset.id">
-                <button type="button" class="maint-picker__option" @click="choosePrimary(asset)"><strong>{{ asset.quickCode || asset.id }}</strong> · {{ asset.name }}</button>
+                <button type="button" class="maint-picker__option" @click="choosePrimary(asset)"><strong>{{ asset.name || asset.quickCode }}</strong><template v-if="asset.quickCode"> · <span class="mono">{{ asset.quickCode }}</span></template></button>
               </li>
             </ul>
           </div>
@@ -729,7 +726,7 @@
             <span class="field__label">{{ $t('ui.incidents.dialog.affected') }}</span>
             <ul v-if="affected.length" class="maint-picker__chips">
               <li v-for="asset in affected" :key="asset.id">
-                <span>{{ asset.quickCode || asset.id }} · {{ asset.name }}</span>
+                <span>{{ asset.name || asset.quickCode }}</span>
                 <button type="button" class="icon-button" :aria-label="$t('ui.incidents.dialog.remove_affected')" @click="removeAffected(asset.id)"><app-icon name="x"></app-icon></button>
               </li>
             </ul>
@@ -740,7 +737,7 @@
             </label>
             <ul v-if="assetResults.length" class="maint-picker__results" role="listbox">
               <li v-for="asset in assetResults" :key="asset.id">
-                <button type="button" class="maint-picker__option" @click="addAffected(asset)"><strong>{{ asset.quickCode || asset.id }}</strong> · {{ asset.name }}</button>
+                <button type="button" class="maint-picker__option" @click="addAffected(asset)"><strong>{{ asset.name || asset.quickCode }}</strong><template v-if="asset.quickCode"> · <span class="mono">{{ asset.quickCode }}</span></template></button>
               </li>
             </ul>
           </div>

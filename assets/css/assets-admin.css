@@ -162,6 +162,22 @@
   color: var(--muted);
   font-weight: 400;
 }
+.field-advanced {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.field-advanced summary {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  cursor: pointer;
+  color: var(--slate-600);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.field-advanced[open] summary {
+  margin-bottom: 8px;
+}
 .field__unit {
   margin-left: 4px;
   color: var(--slate-500);
@@ -467,6 +483,34 @@
 .asset-status-row__main strong {
   font-size: 13.5px;
 }
+.asset-field-row__hint {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+.asset-field-row__toggle {
+  color: var(--muted);
+  font-weight: 500;
+}
+.asset-field-row__toggle:hover {
+  color: var(--text);
+}
+.asset-field-row .icon-button,
+.asset-field-row .text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+.asset-field-row__meta-group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
 .asset-field-row__key,
 .asset-status-row__tone {
   color: var(--slate-500);
@@ -476,6 +520,7 @@
   flex: none;
   color: var(--muted);
   font-size: 11.5px;
+  white-space: nowrap;
 }
 .chip--muted {
   background: var(--slate-100);
@@ -1272,6 +1317,30 @@
   .asset-status-row {
     flex-wrap: wrap;
   }
+  .asset-field-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "main actions"
+      "meta meta";
+    gap: 6px 10px;
+    min-height: 0;
+    padding: 10px 14px;
+  }
+  .asset-field-row__main { grid-area: main; }
+  /* The metadata line owns the full width under the name, so the state, type
+   * and form count read whole at 390 without making every row taller. */
+  .asset-field-row__meta-group { grid-area: meta; flex-wrap: wrap; overflow: visible; row-gap: 2px; }
+  .asset-field-row .row-actions { grid-area: actions; margin-left: 0; align-self: start; }
+  .asset-field-row .icon-button,
+  .asset-field-row .text-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 8px;
+  }
   .row-actions {
     margin-left: 0;
   }
@@ -1291,3 +1360,4 @@
     grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   }
 }
+

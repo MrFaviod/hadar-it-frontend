@@ -65,13 +65,22 @@
     return { id: '', record: null, loaded: false, loading: false, error: '', errorKey: '', errorStatus: 0, retryable: false, missing: false, epoch: nextEpoch(), controller: null, prepare: null };
   }
 
+  // Section preferences outlive the tab: the same key the settings form writes.
+  const PREFS_KEY = 'asset-manager.maintenance-prefs';
+
+  function storedPrefs() {
+    const store = typeof window !== 'undefined' ? window.AssetStore : null;
+    const saved = store && store.readJSON ? store.readJSON(window.localStorage, PREFS_KEY, {}) : {};
+    return saved && typeof saved === 'object' ? saved : {};
+  }
+
   function createState() {
     return {
       identity: '',
       session: 0,
       writeVersion: 0,
       alerts: Data.seedAlerts(),
-      prefs: Object.assign({}, Data.PREFS),
+      prefs: Object.assign({}, Data.PREFS, storedPrefs()),
       templates: page(),
       plans: page(),
       planFilters: { state: '', status: '', category: '', siteId: '', assetId: '', maintenanceType: '', dueFrom: '', dueTo: '', completedFrom: '', completedTo: '', upcomingDays: '' },
@@ -297,6 +306,7 @@
       action: text(source.action),
       at: text(source.createdAt),
       actor: text(source.actorUsername) || text(source.actorId),
+      actorId: text(source.actorId),
       get text() { return note || eventLabel(source.action) + transition; },
       get label() { return eventLabel(source.action); },
       changes
@@ -685,7 +695,9 @@
           ['plans', '/maintenance/plans?limit=1'],
           ['inProgress', '/interventions?status=in_progress&limit=1'],
           ['openInterventions', '/interventions?status=open&limit=1'],
+          ['interventions', '/interventions?limit=1'],
           ['openIncidents', '/incidents?status=open&limit=1'],
+          ['incidents', '/incidents?limit=1'],
           ['criticalIncidents', '/incidents?status=open&priority=critical&limit=1']
         ];
         try {
@@ -1028,7 +1040,9 @@
             work[requests[index][0]].error = errorMessage(result.reason);
           });
           work.loaded = true;
-          work.error = errors.length ? T('ui.maintenance.error.load_failed', { resources: errors.join(', ') }) : '';
+          // The card shows one sentence a person can act on; which internal
+          // resource failed stays in each page's own error flag.
+          work.error = errors.length ? T('ui.maintenance.panel.load_error') : '';
           return true;
         } finally {
           if (epoch === work.epoch && this.maintenanceTokenOpen(token)) {
@@ -1191,7 +1205,7 @@
         this.maintenanceApi.costs = fresh.costs;
         this.maintenanceApi.overview = fresh.overview;
         this.maintenanceApi.assetWork = fresh.assetWork;
-        this.maintenanceApi.prefs = Object.assign({}, Data.PREFS);
+        this.maintenanceApi.prefs = Object.assign({}, Data.PREFS, storedPrefs());
         this.maintenanceApi.alerts = Data.seedAlerts();
         this.maintenanceApi.identity = text(this.activeUserId);
       },

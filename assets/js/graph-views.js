@@ -22,6 +22,38 @@
     return list.filter(function (item, index) { return list.indexOf(item) === index; });
   }
 
+  // Caption boxes have to match the glyphs the browser paints: a per-character
+  // guess is off by a few pixels per side, which is enough to print one label
+  // over the next at phone widths.
+  let measureCtx = null;
+  const measureCache = {};
+  function textWidth(text, px) {
+    const key = px + '|' + text;
+    if (measureCache[key] === undefined) {
+      let width = null;
+      try {
+        if (typeof document !== 'undefined' && document.createElement) {
+          if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+          const family = typeof getComputedStyle === 'function' && document.body
+            ? (getComputedStyle(document.body).fontFamily || 'sans-serif')
+            : 'sans-serif';
+          if (measureCtx && typeof measureCtx.measureText === 'function') {
+            measureCtx.font = '500 ' + px + 'px ' + family;
+            const measured = measureCtx.measureText(text).width;
+            if (typeof measured === 'number' && isFinite(measured)) width = measured;
+          }
+        }
+      } catch (error) {
+        width = null;
+      }
+      // Harnesses without canvas metrics fall back to the average advance of a
+      // 500-weight sans face; only the truncation threshold depends on it.
+      if (width === null) width = text.length * px * 0.56;
+      measureCache[key] = width;
+    }
+    return measureCache[key];
+  }
+
   function sameList(a, b) {
     const left = Array.isArray(a) ? a : [];
     const right = Array.isArray(b) ? b : [];
@@ -53,6 +85,7 @@
           search: shared.search || ''
         },
         view: { x: 0, y: 0, k: 1 },
+        touched: false,
         size: { w: 960, h: 560 },
         frame: 0,
         selectedId: this.app.explorerSelection || '',
@@ -64,6 +97,10 @@
         // The canvas can take the whole window without leaving the route: the
         // running simulation, the camera and the selection stay mounted.
         expanded: false,
+        // The first frame is the frame the screen is judged on: settle the
+        // simulation before painting instead of letting nodes drift across the
+        // canvas for a second and a half after the route opens.
+        initialRender: true,
         ready: false
       };
     },
@@ -76,6 +113,10 @@
         const source = this.source || {};
         const assets = Array.isArray(source.assets) ? source.assets : [];
         return assets.length ? 'ui.graph.empty.no_match' : 'ui.graph.empty.no_assets';
+      },
+      loadFailed() {
+        const org = this.app && this.app.organization;
+        return Boolean(this.app && this.app.serverGraphMode && org && org.graph && org.graph.error);
       },
       source() {
         const app = this.app;
@@ -101,7 +142,11 @@
         return Array.isArray(list) ? list : [];
       },
       categories() {
-        return Array.isArray(this.source.categories) ? this.source.categories : [];
+        const list = Array.isArray(this.source.categories) ? this.source.categories : [];
+        const translate = this.app && typeof this.app.catalogCategoryName === 'function' ? this.app.catalogCategoryName : null;
+        if (!translate) return list;
+        // Same name the Categorías screen uses; the seed stores English.
+        return list.map((category) => Object.assign({}, category, { label: translate(category.label) }));
       },
       sites() {
         return Array.isArray(this.source.sites) ? this.source.sites : [];
@@ -171,7 +216,7 @@
         const frame = this.frame;
         const sim = this.sim;
         if (!sim) return [];
-        return this.visibleNodes.map(function (asset) {
+        const views = this.visibleNodes.map(function (asset) {
           const node = sim.nodeById(asset.id);
           const level = this.mode === 'focus' ? (this.baseData.levels || {})[asset.id] : 0;
           return {
@@ -182,7 +227,9 @@
             level: level === undefined ? 0 : level,
             family: RelationsData.familyOf(asset.category),
             icon: this.categoryIcon(asset),
-            label: this.shortName(asset),
+            label: String(asset.name || ''),
+            labelLines: this.labelLines(asset),
+            labelOffset: 30,
             hiddenCount: this.hiddenCount(asset.id),
             selected: this.selectedId === asset.id,
             dimmed: !this.isRelated(asset.id),
@@ -192,6 +239,108 @@
             frame: frame
           };
         }, this);
+        // Captions keep a constant screen size, so at a fit-to-width zoom two
+        // near nodes can print their names on top of each other. Place each
+        // caption below its node and lift it above only when that box is taken.
+        if (!this.showLabels) return views;
+        const k = this.view.k || 1;
+        const tx = this.view.x || 0;
+        const ty = this.view.y || 0;
+        const codeShown = k >= 0.8;
+        // Plates are 46px across and sit over a 64px halo. A caption may sit on
+        // its own node's halo, never on another node, so its own plate is left
+        // out of the obstacle list.
+        const plates = views.map((node) => ({
+          x1: node.x * k + tx - 30, x2: node.x * k + tx + 30,
+          y1: node.y * k + ty - 30, y2: node.y * k + ty + 30
+        }));
+        const placed = [];
+        const overlap = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1))
+          * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+        views.forEach((node, index) => {
+          const lines = node.labelLines.length;
+          const height = (codeShown ? 28 : 15) + (lines - 1) * 12;
+          const width = Math.min(176, Math.max.apply(null,
+            node.labelLines.map((line) => textWidth(line, 12))
+              .concat(node.asset.code ? [textWidth(node.asset.code, 10) + 8] : [4])) + 10);
+          const nx = node.x * k + tx;
+          const ny = node.y * k + ty;
+          const make = (cx, baseline) => {
+            const left = Math.max(4, Math.min(this.size.w - 4 - width, cx - width / 2));
+            // A caption above a node near the frame top must not lose its first
+            // line to the canvas clip: slide the whole box down to fit. The same
+            // holds at the bottom: the last line of a caption can never fall
+            // outside the canvas, whatever zoom the user reaches.
+            const y = Math.min(Math.max(baseline, 14), Math.max(14, this.size.h - 4 - height));
+            return { x1: left, x2: left + width, y1: y - 10, y2: y + height - 10, baseline: y };
+          };
+          const candidates = [
+            make(nx, ny + 32),
+            make(nx, ny - 12),
+            make(nx + width / 2 + 30, ny + 4),
+            make(nx - width / 2 - 30, ny + 4),
+            make(nx, ny + 52),
+            make(nx, ny - 34),
+            make(nx + width / 2 + 30, ny + 26),
+            make(nx - width / 2 - 30, ny + 26),
+            make(nx + width / 2 + 30, ny - 18),
+            make(nx - width / 2 - 30, ny - 18),
+            make(nx, ny + 76),
+            make(nx, ny - 58),
+            make(nx + width / 2 + 30, ny + 46),
+            make(nx - width / 2 - 30, ny + 46),
+            make(nx + width / 2 + 30, ny + 14),
+            make(nx - width / 2 - 30, ny + 14),
+            make(nx + width / 2 + 30, ny - 6),
+            make(nx - width / 2 - 30, ny - 6)
+          ];
+          // Phone-only chrome is fixed on the canvas: captions must weigh the
+          // expand button like another caption, or a label ends up printed
+          // underneath a control.
+          const reserved = this.size.w <= 720
+            ? [{ x1: this.size.w - 58, y1: 0, x2: this.size.w, y2: 58 }]
+            : [];
+          const obstacles = plates.filter((plate, plateIndex) => plateIndex !== index).concat(placed);
+          const scoreOf = (box) => obstacles.reduce((total, other) => total + overlap(box, other), 0)
+            + reserved.reduce((total, chrome) => total + overlap(box, chrome) * 4, 0);
+          let best = candidates[0];
+          let bestScore = Infinity;
+          let bestNudge = 0;
+          candidates.forEach((box) => {
+            const score = scoreOf(box);
+            if (score < bestScore) { best = box; bestScore = score; }
+          });
+          // A last 18px search clears the few pixels a neighbour still grazes;
+          // it only moves the caption, never shrinks it.
+          if (bestScore > 0) {
+            for (let dy = -18; dy <= 18; dy += 3) {
+              for (let dx = -18; dx <= 18; dx += 3) {
+                if (!dx && !dy) continue;
+                const left = Math.max(4, Math.min(this.size.w - 4 - width, best.x1 + dx));
+                const y = Math.min(Math.max(14, best.baseline + dy), Math.max(14, this.size.h - 4 - height));
+                const box = { x1: left, x2: left + width, y1: y - 10, y2: y + height - 10, baseline: y };
+                const score = scoreOf(box);
+                const distance = Math.abs(dx) + Math.abs(dy);
+                if (score < bestScore || (score === 0 && bestScore === 0 && distance < bestNudge)) {
+                  best = box; bestScore = score; bestNudge = distance;
+                }
+              }
+            }
+          }
+          node.labelDx = (best.x1 + best.x2) / 2 - nx;
+          node.labelOffset = best.baseline - ny;
+          // A caption pushed away from its node gets a hairline back to it, so
+          // the name is never read as belonging to the neighbour.
+          const localX = node.labelDx - width / 2;
+          const localY = node.labelOffset - 10;
+          const anchorX = Math.max(localX, Math.min(localX + width, 0));
+          const anchorY = Math.max(localY, Math.min(localY + height, 0));
+          node.labelLeader = Math.sqrt(anchorX * anchorX + anchorY * anchorY) > 34
+            ? { x: anchorX, y: anchorY }
+            : null;
+          placed.push(best);
+        });
+        return views;
       },
       edgeViews() {
         // Reading `frame` keeps this computed invalidated while the simulation
@@ -388,6 +537,7 @@
       this.hiddenPreference = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       this.measure();
       this.rebuild(true);
+      this.initialRender = false;
       if (typeof window.ResizeObserver === 'function' && this.$refs.canvas) {
         this.observer = new window.ResizeObserver(() => this.handleResize());
         this.observer.observe(this.$refs.canvas);
@@ -396,6 +546,13 @@
       const canvas = this.$refs.canvas;
       if (canvas) canvas.addEventListener('wheel', this.onWheel, { passive: false });
       this.ready = true;
+      // The first measure can run before the responsive chrome settles (mobile
+      // rails, inspector). Fitting again on the next frame keeps the whole
+      // graph inside instead of leaving a node cut at the left edge.
+      this.$nextTick(() => {
+        this.measure();
+        this.fit();
+      });
     },
     beforeUnmount() {
       this.stopLoop();
@@ -422,6 +579,10 @@
         if (changed && this.sim) this.sim.resize(width, height);
         if (changed) this.frame += 1;
       },
+      labelTransform(node) {
+        const k = this.view.k;
+        return 'translate(' + (node.labelDx / k) + ' ' + (node.labelOffset / k) + ') scale(' + (1 / k) + ')';
+      },
       handleResize() {
         // Keep the current zoom level: re-fitting on every resize (opening the
         // inspector narrows the canvas) would rescale the graph under the user.
@@ -431,7 +592,17 @@
         // canvas *before* this change, not the centre of the new frame. That is
         // what keeps the camera still when the workspace expands or exits.
         const anchor = rect ? this.toWorld(rect.left + this.size.w / 2, rect.top + this.size.h / 2) : null;
+        const previousW = this.size.w;
+        const previousH = this.size.h;
         this.measure();
+        // The first observer call can land after the responsive chrome settles.
+        // Until the user moves the camera, follow the real frame so the graph
+        // does not stay at the narrow pre-layout scale.
+        if (!this.touched && !this.keepZoom && (this.size.w !== previousW || this.size.h !== previousH)) {
+          this.fit();
+          this.frame += 1;
+          return;
+        }
         if (this.sim) {
           this.sim.reheat(0.4);
           this.scheduleLoop();
@@ -442,11 +613,18 @@
           // Expanding or exiting keeps the user's zoom exactly; a genuine
           // container resize may only zoom out enough to keep the whole graph.
           const k = this.keepZoom ? this.view.k : Math.min(this.view.k, this.sim ? this.fitScale() : this.view.k);
-          this.view = {
-            k: k,
-            x: this.size.w / 2 - anchor.x * k,
-            y: this.size.h / 2 - anchor.y * k
-          };
+          if (!this.keepZoom && k < this.view.k) {
+            // Anchoring keeps the old centre but not the edges: a frame that
+            // can no longer hold the current scale would clip outer nodes.
+            // Refit so the whole graph stays inside.
+            this.fit();
+          } else {
+            this.view = {
+              k: k,
+              x: this.size.w / 2 - anchor.x * k,
+              y: this.size.h / 2 - anchor.y * k
+            };
+          }
           this.frame += 1;
         }
       },
@@ -499,7 +677,7 @@
         }
       },
       shouldAnimate() {
-        if (this.hiddenPreference) return false;
+        if (this.hiddenPreference || this.initialRender) return false;
         return this.prefs.animate !== false;
       },
       scheduleLoop() {
@@ -545,7 +723,22 @@
         });
       },
       memberFacts(member) {
-        return typeof this.app.redundancyMemberFacts === 'function' ? this.app.redundancyMemberFacts(member) : '';
+        // A member without a host simply has nothing to say about it; printing
+        // "Sin host registrado" turned an absence into a defect. The host is
+        // edited in the redundancy dialog, not by inventing a field here.
+        if (!member) return '';
+        const facts = [];
+        if (typeof this.app.redundancyRoleLabel === 'function') {
+          const role = this.app.redundancyRoleLabel(member.role);
+          if (role) facts.push(role);
+        }
+        if (typeof this.app.redundancyShareLabel === 'function') {
+          const share = this.app.redundancyShareLabel(member);
+          if (share) facts.push(share);
+        }
+        const host = member.host;
+        if (host && (host.name || host.id)) facts.push(tr('ui.redundancy.host_label', { host: String(host.name || host.id) }));
+        return facts.join(' · ');
       },
       selectedMemberFacts(group) {
         if (!this.selectedAsset || !group) return '';
@@ -562,22 +755,36 @@
       },
       // Zoom level that keeps every plate and label inside the canvas frame.
       fitScale() {
-        const bounds = this.sim.bounds();
-        // Reserve room for the labels that hang below each node.
+        const bounds = this.fitBounds();
+        // The box already includes the caption reach; these margins are the air
+        // between that box and the frame.
         const marginX = 56;
         const marginTop = 34;
-        const marginBottom = 78;
+        const marginBottom = this.size.w <= 720 ? 108 : 78;
         const availW = Math.max(140, this.size.w - marginX * 2);
         const availH = Math.max(140, this.size.h - marginTop - marginBottom);
         const scale = Math.min(availW / bounds.width, availH / bounds.height, 1.5);
         return Math.max(0.32, Math.round(scale * 100) / 100);
       },
+      // The simulation bounds pad the plate, but a caption is screen-sized and
+      // can be pushed 76px below (or 58px above) its node. Add that reach to the
+      // box the fit uses; otherwise the bottom node's second line lands under
+      // the frame edge at a narrow width.
+      fitBounds() {
+        const bounds = this.sim.bounds();
+        return {
+          x: bounds.x,
+          y: bounds.y - 28,
+          width: bounds.width,
+          height: bounds.height + 60
+        };
+      },
       fit() {
         if (!this.sim) return;
-        const bounds = this.sim.bounds();
+        const bounds = this.fitBounds();
         const marginX = 56;
         const marginTop = 34;
-        const marginBottom = 78;
+        const marginBottom = this.size.w <= 720 ? 108 : 78;
         const availW = Math.max(140, this.size.w - marginX * 2);
         const availH = Math.max(140, this.size.h - marginTop - marginBottom);
         const k = this.fitScale();
@@ -611,6 +818,7 @@
           y: py - rect.top - worldY * nextK,
           k: Math.round(nextK * 100) / 100
         };
+        this.touched = true;
         this.frame += 1;
       },
       zoomBy(factor) {
@@ -678,6 +886,22 @@
       shortName(asset) {
         const name = String(asset.name || '');
         return name.length > 16 ? name.slice(0, 15) + '…' : name;
+      },
+      // Node captions wrap instead of disappearing: two short lines read far better
+      // than a cut name, and the graph still gets a hard bound per label.
+      labelLines(asset) {
+        const words = String(asset.name || '').trim().split(/\s+/).filter(Boolean);
+        const lines = [];
+        let line = '';
+        words.forEach((word) => {
+          if (!line) line = word;
+          else if ((line + ' ' + word).length <= 19) line += ' ' + word;
+          else { lines.push(line); line = word; }
+        });
+        if (line) lines.push(line);
+        if (lines.length > 2) lines.splice(1, lines.length - 1, lines.slice(1).join(' '));
+        if (lines[1] && lines[1].length > 23) lines[1] = lines[1].slice(0, 22) + '…';
+        return lines.length ? lines : [''];
       },
       neighbourIds(id) {
         const ids = [];
@@ -762,6 +986,7 @@
       },
       onPanMove(event) {
         if (!this.panning) return;
+        this.touched = true;
         this.view = {
           x: this.panning.ox + (event.clientX - this.panning.x),
           y: this.panning.oy + (event.clientY - this.panning.y),
@@ -951,12 +1176,6 @@
           <div class="page-head__copy">
             <p class="eyebrow"><span class="eyebrow__line"></span> {{ $t('ui.graph.explorer.eyebrow') }}</p>
             <h1 id="graph-title">{{ $t('ui.graph.explorer.title') }}</h1>
-            <p class="page-sub">{{ $t('ui.graph.explorer.lead') }}</p>
-          </div>
-          <div class="page-head__meta">
-            <!-- The plural messages already carry the count, so no bare number is printed next to them. -->
-            <span>{{ $t('ui.graph.status.edges', { count: totalRelations.links }) }}</span>
-            <span>{{ $t('ui.graph.status.isolated', { count: totalRelations.isolatedAssets }) }}</span>
           </div>
         </header>
 
@@ -1023,6 +1242,48 @@
             <div class="graph-filters__head">
               <h2>{{ $t('ui.graph.toolbar.filters') }}</h2>
               <button type="button" class="text-button" @click="clearFilters">{{ $t('ui.graph.filter.clear') }}</button>
+              <button type="button" class="icon-button graph-filters__close" :aria-label="$t('ui.common.close')" @click="filtersOpen = false">
+                <app-icon name="close"></app-icon>
+              </button>
+            </div>
+
+            <!-- On a phone the toolbar cannot hold the view controls without
+                 pushing the canvas off screen, so they live in this panel
+                 instead. The same controls stay in the toolbar above 720 px. -->
+            <div class="graph-filters__view">
+              <p class="graph-filters__view-title">{{ $t('ui.graph.view.section') }}</p>
+              <fieldset class="graph-filter-group">
+                <legend>{{ $t('ui.graph.group.label') }}</legend>
+                <div class="graph-segmented graph-segmented--block">
+                  <button v-for="option in groupOptions" :key="'panel-' + option.id" type="button"
+                          class="graph-segmented__button" :class="{ 'is-active': prefs.group === option.id }"
+                          :aria-pressed="prefs.group === option.id" @click="setGroup(option.id)">{{ option.label }}</button>
+                </div>
+              </fieldset>
+              <fieldset v-if="mode === 'focus'" class="graph-filter-group">
+                <legend>{{ $t('ui.graph.depth') }}</legend>
+                <div class="graph-segmented graph-segmented--block">
+                  <button v-for="level in [1, 2, 3]" :key="'panel-depth-' + level" type="button" class="graph-segmented__button"
+                          :class="{ 'is-active': depth === level }" :aria-pressed="depth === level"
+                          :aria-label="$t('ui.graph.depth_aria', { level: level })" @click="updatePrefs({ depth: level })">{{ level }}</button>
+                </div>
+              </fieldset>
+              <div class="graph-filters__view-actions">
+                <p class="graph-filters__view-title">{{ $t('ui.graph.view.actions') }}</p>
+                <button type="button" class="btn btn--ghost btn--small" @click="expandAll">
+                  <app-icon name="layers"></app-icon> {{ $t('ui.graph.toolbar.expand_all') }}
+                </button>
+                <button type="button" class="btn btn--ghost btn--small" @click="resetLayout">
+                  <app-icon name="refresh"></app-icon> {{ $t('ui.graph.toolbar.relayout') }}
+                </button>
+                <button v-if="app.serverGraphMode" type="button" class="btn btn--ghost btn--small"
+                        :aria-pressed="redundancyOpen" @click="redundancyOpen = !redundancyOpen">
+                  <app-icon name="layers"></app-icon> {{ $t('ui.graph.toolbar.redundancy') }}
+                </button>
+                <button v-if="canEdit" type="button" class="btn btn--secondary btn--small" @click="app.goToConfig('relaciones')">
+                  <app-icon name="sliders"></app-icon> {{ $t('ui.graph.toolbar.types') }}
+                </button>
+              </div>
             </div>
 
             <div class="field graph-filters__search">
@@ -1061,7 +1322,7 @@
               </label>
             </fieldset>
 
-            <label class="graph-toggle">
+            <label v-if="!(app && app.serverGraphMode) || totalRelations.isolatedAssets" class="graph-toggle">
               <input type="checkbox" v-model="filters.includeIsolated">
               <span>{{ $t('ui.graph.filter.include_isolated') }}</span>
             </label>
@@ -1106,6 +1367,9 @@
                        :aria-label="$t('ui.graph.aria.node', { name: node.asset.name, category: categoryLabel(node.asset.category), site: siteLabel(node.asset.site) }) + (node.monitoring ? ' — ' + $t('ui.infra.monitor.title') + ': ' + node.monitoring.label : '')"
                        @pointerdown="startDrag(node, $event)" @click.stop="selectNode(node.id)"
                        @keydown.enter.prevent="selectNode(node.id)" @keydown.space.prevent="selectNode(node.id)">
+                      <line v-if="node.labelLeader" class="gnode__leader" x1="0" y1="0"
+                            :x2="node.labelLeader.x / view.k" :y2="node.labelLeader.y / view.k"
+                            vector-effect="non-scaling-stroke"></line>
                       <circle class="gnode__halo" r="32"></circle>
                       <circle class="gnode__plate" r="23"></circle>
                       <g v-if="node.redundancy" class="gnode__redundancy"
@@ -1126,30 +1390,23 @@
                         <circle r="7" cx="17" cy="17"></circle>
                         <text x="17" y="17" text-anchor="middle" dominant-baseline="central">{{ node.monitoring.alerts ? node.monitoring.alerts : '!' }}</text>
                       </g>
-                      <text v-if="view.k >= 0.8" class="gnode__code" y="46" text-anchor="middle">{{ node.asset.code }}</text>
-                      <text v-if="showLabels && view.k >= 0.8" class="gnode__label" y="63" text-anchor="middle">{{ node.label }}</text>
+                      <g v-if="showLabels" class="gnode__caption" pointer-events="none"
+                         :transform="labelTransform(node)">
+                        <text class="gnode__label" y="0" text-anchor="middle">
+                          <tspan v-for="(line, lineIndex) in node.labelLines" :key="lineIndex" :x="0" :dy="lineIndex ? 12 : 0">{{ line }}</tspan>
+                        </text>
+                        <text v-if="view.k >= 0.8" class="gnode__code" :y="(node.labelLines.length - 1) * 12 + 13" text-anchor="middle">{{ node.asset.code }}</text>
+                      </g>
                     </g>
                   </g>
                 </g>
               </svg>
 
-              <div class="graph-zoom" role="group" :aria-label="$t('ui.graph.aria.zoom')">
-                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.zoom_out')" @click="zoomBy(0.87)"><app-icon name="minus"></app-icon></button>
-                <span class="graph-zoom__value mono">{{ zoomLabel }}</span>
-                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.zoom_in')" @click="zoomBy(1.15)"><app-icon name="plus"></app-icon></button>
-                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.center')" @click="fit(true)"><app-icon name="grid"></app-icon></button>
-              </div>
-
-              <p v-if="legend.length" class="graph-legend" :aria-label="$t('ui.graph.aria.legend')">
-                <span v-for="item in legend" :key="item.id" class="graph-legend__item">
-                  <span class="graph-swatch" :class="'graph-swatch--' + item.id" aria-hidden="true"></span>{{ item.label }}
-                </span>
-              </p>
-
-              <p v-if="!nodeViews.length" class="graph-empty">
+              <p v-if="!nodeViews.length && !loadFailed" class="graph-empty">
                 <app-icon name="search"></app-icon>
                 <span>{{ $t(emptyMessage) }}</span>
                 <button v-if="emptyMessage === 'ui.graph.empty.no_match'" type="button" class="text-button" @click="clearFilters">{{ $t('ui.graph.empty.clear') }}</button>
+                <button v-else-if="canEdit" type="button" class="text-button" @click="app.openAssetCreate()">{{ $t('ui.graph.empty.create') }}</button>
               </p>
 
               <p v-if="stats.hidden" class="graph-hidden-note">
@@ -1159,13 +1416,31 @@
               </p>
             </div>
 
+            <p v-if="legend.length" class="graph-legend" :aria-label="$t('ui.graph.aria.legend')">
+              <span v-for="item in legend" :key="item.id" class="graph-legend__item">
+                <span class="graph-swatch" :class="'graph-swatch--' + item.id" aria-hidden="true"></span>{{ item.label }}
+              </span>
+            </p>
+
             <div class="graph-status">
               <!-- The count lives inside the plural message, so no number is repeated. -->
               <span v-if="stats.total !== stats.nodes" class="mono">{{ stats.nodes }} / {{ stats.total }}</span>
               <span>{{ $t('ui.graph.status.nodes', { count: stats.nodes }) }}</span>
               <span class="graph-status__sep" aria-hidden="true">·</span>
               <span>{{ $t('ui.graph.status.edges', { count: stats.edges }) }}</span>
+              <template v-if="totalRelations.isolatedAssets">
+                <span class="graph-status__sep" aria-hidden="true">·</span>
+                <span>{{ $t('ui.graph.status.isolated', { count: totalRelations.isolatedAssets }) }}</span>
+              </template>
               <span class="graph-status__hint">{{ $t('ui.graph.keys_hint') }}</span>
+              <!-- Zoom lives in the status bar, not over the canvas: a floating
+                   pill covered the caption of the bottom node on phones. -->
+              <div class="graph-zoom" role="group" :aria-label="$t('ui.graph.aria.zoom')">
+                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.zoom_out')" @click="zoomBy(0.87)"><app-icon name="minus"></app-icon></button>
+                <span class="graph-zoom__value mono">{{ zoomLabel }}</span>
+                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.zoom_in')" @click="zoomBy(1.15)"><app-icon name="plus"></app-icon></button>
+                <button type="button" class="icon-button" :aria-label="$t('ui.graph.aria.center')" @click="fit(true)"><app-icon name="grid"></app-icon></button>
+              </div>
             </div>
             <p class="sr-only" aria-live="polite">{{ announce }}</p>
 
@@ -1173,7 +1448,6 @@
               <header class="graph-redundancy__head">
                 <div>
                   <h2 id="graph-redundancy-title">{{ $t('ui.graph.redundancy.title') }}</h2>
-                  <span class="cell-note">{{ $t('ui.graph.redundancy.note') }}</span>
                 </div>
                 <button type="button" class="icon-button" :aria-label="$t('ui.graph.redundancy.close_aria')" @click="redundancyOpen = false">
                   <app-icon name="close"></app-icon>

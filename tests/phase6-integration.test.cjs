@@ -390,6 +390,8 @@ test('clearing the identity cancels pending reads and keeps no late server rows'
   const calls = stubFetch(c, () => new Promise((resolve) => { release = () => resolve(response({ items: [], hasMore: false })); }));
   const view = mount('Phase6Attachments', { asset: { id: ASSET_ID, name: 'Notebook HP' } });
   const pending = app.loadAssetAttachments(ASSET_ID, { offset: 0, limit: 50 });
+  // The four-in-flight budget defers the dispatch one turn.
+  await new Promise((done) => setImmediate(done));
   app.activeUserId = 'someone-else';
   app.identityChangedPhase6();
   release();
@@ -405,17 +407,20 @@ test('an unmounted surface cannot publish a read into the session that replaced 
   const pending = [];
   const calls = stubFetch(c, () => new Promise((resolve) => pending.push(resolve)));
   const view = mount('Phase6Attachments', { asset: { id: ASSET_ID, name: 'Notebook HP' } });
-  const previousIndex = pending.length;
   const previousAsset = app.loadAssetAttachments(ASSET_ID, { offset: 0, limit: 50 });
+  // The four-in-flight budget defers each dispatch one turn: let every read the
+  // stale surface owns reach fetch before the session is replaced.
+  await new Promise((done) => setImmediate(done));
+  const previousCount = pending.length;
   view.unmount();
   app.clearPhase6State();
 
-  const currentIndex = pending.length;
   const current = app.loadAssetAttachments(OTHER_ID, { offset: 0, limit: 50 });
-  pending[currentIndex](response({ items: [{ id: 'n-1', assetId: OTHER_ID, filename: 'vigente.pdf' }] }));
+  await new Promise((done) => setImmediate(done));
+  pending.slice(previousCount).forEach((resolve) => resolve(response({ items: [{ id: 'n-1', assetId: OTHER_ID, filename: 'vigente.pdf' }] })));
   assert.equal(await current, true);
 
-  pending[previousIndex](response({ items: [{ id: 'old-1', assetId: ASSET_ID, filename: 'anterior.pdf' }] }));
+  pending.slice(0, previousCount).forEach((resolve) => resolve(response({ items: [{ id: 'old-1', assetId: ASSET_ID, filename: 'anterior.pdf' }] })));
   assert.equal(await previousAsset, false, 'the unmounted surface cannot publish its read');
   assert.equal(app.phase6.attachments.assetId, OTHER_ID);
   assert.deepEqual(app.phase6.attachments.items.map((item) => item.id), ['n-1']);

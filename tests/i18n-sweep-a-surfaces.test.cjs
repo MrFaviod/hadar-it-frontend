@@ -25,7 +25,7 @@ test('T3a shell data arrays render from the catalog', async () => {
     assert.equal(s.app.statusTones[2].label, 'Sin asignar');
     assert.equal(s.app.assetConfigTabs[3].label, 'Identificación');
     assert.equal(s.app.deviceImagePresets[7].label, 'UPS');
-    assert.equal(s.app.integrationDefinitions[0].description, 'Acceso remoto puntual para soporte y asistencia.');
+    assert.equal(s.app.integrationDefinitions[0].description, 'Acceso remoto para soporte.');
     s.app.route.section = 'no-such-section';
     assert.equal(s.app.configSectionLabel, 'Configuración');
   });
@@ -36,7 +36,7 @@ test('T3a shell data arrays render from the catalog', async () => {
     assert.equal(s.app.statusTones[2].label, 'Unassigned');
     assert.equal(s.app.assetConfigTabs[3].label, 'Identification');
     assert.equal(s.app.deviceImagePresets[7].label, 'UPS');
-    assert.equal(s.app.integrationDefinitions[0].description, 'One-off remote access for support and assistance.');
+    assert.equal(s.app.integrationDefinitions[0].description, 'Remote access for support.');
     assert.equal(s.app.configSectionLabel, 'Settings');
     // Ids, tones, icons and URLs stay stable so stored state and routes survive.
     assert.equal(s.app.configSections.find((item) => item.id === 'mapas').icon, 'map-pin');
@@ -101,12 +101,12 @@ test('T3a workspace adapter errors render from the catalog', async () => {
   const api = s.c.AssetPhase10Api;
   await inLocale(s, 'en', async () => {
     await assert.rejects(api.patchState(s.app, { themeMode: 'nope' }), /Invalid theme\./);
-    await assert.rejects(api.patchState(s.app, { unknownField: 1 }), /Invalid workspace field: unknownField/);
+    await assert.rejects(api.patchState(s.app, { unknownField: 1 }), /The field unknownField is not valid/);
     await assert.rejects(api.patchState(s.app, { widgets: 'nope' }), /Invalid widget layout\./);
   });
   await inLocale(s, 'es', async () => {
     await assert.rejects(api.patchState(s.app, { themeMode: 'nope' }), /Tema no válido\./);
-    await assert.rejects(api.patchState(s.app, { unknownField: 1 }), /Campo de espacio de trabajo no válido: unknownField/);
+    await assert.rejects(api.patchState(s.app, { unknownField: 1 }), /El campo unknownField no es válido/);
     await assert.rejects(api.patchState(s.app, { widgets: 'nope' }), /Distribución de widgets no válida\./);
   });
   s.c.ItsmI18n.setLocale('es');

@@ -371,7 +371,7 @@ h3 {
   color: var(--ink-900);
 }
 .btn--small {
-  min-height: 38px;
+  min-height: 40px;
   padding: 8px 13px;
   font-size: 13px;
 }
@@ -1107,20 +1107,21 @@ button.text-button {
   width: 6px;
   height: 6px;
 }
-/* Demo installation marker. The server owns the flag; this strip only reports
-   it in the authenticated shell and stays visible at every viewport width. */
+/* Demo installation marker. The server owns the flag; the topbar shows one
+   discreet badge, never a repeated banner over every view. */
 .demo-notice {
-  display: flex;
-  flex-wrap: wrap;
+  display: inline-flex;
   align-items: center;
-  gap: 4px 8px;
+  gap: 6px;
   margin: 0;
-  padding: 6px clamp(20px, 3vw, 40px);
-  border-bottom: 1px solid var(--border);
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
   background: var(--teal-050);
   color: var(--teal-800);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 1.4;
+  white-space: nowrap;
 }
 .demo-notice strong {
   font-weight: 600;
@@ -1491,23 +1492,47 @@ button.text-button {
   font-family: var(--font-mono);
   font-size: 13px;
 }
+/* Progress: one line "Paso 2 de 7 · Proveedor de IA" over a segmented bar.
+   The list keeps one item per step for assistive tech and tests; the label
+   of each segment is read through its hidden text. */
+.setup-progress {
+  margin: 12px 0 0;
+}
+.setup-progress__label {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.setup-progress__label strong {
+  color: var(--text);
+  font-weight: 600;
+}
 .setup-steps {
   display: grid;
-  gap: 10px;
-  margin: 12px 0 0;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
+/* A skipped segment is amber; the line says which step, so the colour is not
+   the only signal. */
+.setup-progress__skipped {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .setup-step {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--paper);
-  font-size: 14px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+.setup-step--done {
+  background: var(--teal-600);
+}
+.setup-step--active {
+  background: var(--teal-800);
 }
 .setup-step__badge {
   flex: none;

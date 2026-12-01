@@ -91,13 +91,66 @@
       return person && person.active ? tr('ui.people.status_active') : tr('ui.people.status_inactive');
     },
 
+    // History stores the actor's account username, which is an internal
+    // identifier. When the accounts are loaded, show the person behind it; a
+    // viewer without users.view keeps the stored username rather than losing
+    // the attribution.
+    personHistoryActor(username) {
+      const raw = String(username || '').trim();
+      if (!raw) return tr('ui.people.system_actor');
+      const users = (this.security && Array.isArray(this.security.users)) ? this.security.users : [];
+      const needle = raw.toLocaleLowerCase('es');
+      const match = users.find((user) => String(user && user.username || '').toLocaleLowerCase('es') === needle);
+      return (match && match.name) || raw;
+    },
+
+    /* Joins the actor and the moment with one separator, so an event without a
+     * timestamp does not leave a dangling middle dot. */
+    historyMeta(actor, timestamp) {
+      const when = this.formatServerTimestamp(timestamp);
+      return when ? this.personHistoryActor(actor) + ' · ' + when : this.personHistoryActor(actor);
+    },
+
     phoneHref(phone) {
       return 'tel:' + String(phone || '').replace(/[^\d+]/g, '');
+    },
+
+    /* Un dominio reservado para pruebas o documentación no es una dirección a
+     * la que se pueda escribir: no se presenta como contacto real. */
+    personEmail(person) {
+      const email = String((person && person.email) || '').trim();
+      const domain = email.split('@').pop().toLowerCase();
+      if (!domain || /(^|\.)(invalid|test|example|localhost)$/.test(domain)) return '';
+      return email;
     },
 
     assigneePerson(asset) {
       if (!asset) return null;
       return this.personById(asset.assigneeId);
+    },
+
+    /* The record's type tag uses the catalog category name, which is already
+     * localized; the raw type is only a fallback for uncatalogued assets. */
+    assetTypeLabel(asset) {
+      if (!asset) return tr('ui.people.no_type');
+      const category = this.categoryLabel(asset.category);
+      // The inventory catalog resolves a category name the asset may carry as
+      // free text (a raw "Switches" that the legacy list does not know) to the
+      // localized catalog label; this keeps the tag in the app's own wording.
+      const catalog = typeof this.inventoryCategoryLabel === 'function' ? this.inventoryCategoryLabel(asset) : '';
+      const label = catalog && catalog !== '—' ? catalog : (category && category !== asset.category ? category : (asset.type || tr('ui.people.no_type')));
+      // The column wraps, so the catalog name is shown whole. The asset's own
+      // type is only shorter when it is that same word in singular (Servidores
+      // → Servidor); a different word is usually untranslated and never wins.
+      const short = String(asset.type || '');
+      const sameWord = short.length >= 4 && label.toLowerCase().startsWith(short.toLowerCase());
+      return label.length > 9 && sameWord ? short : label;
+    },
+
+    /* The IP column is narrow at desktop; allow line breaks only after a dot so
+     * the full address stays readable instead of being clipped or split mid-octet. */
+    ipBreakable(ip) {
+      return String(ip || '').replace(/\./g, '.\u200b');
     },
 
     assigneeLabel(asset) {

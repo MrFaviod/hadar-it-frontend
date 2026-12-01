@@ -41,6 +41,9 @@ const DEMO_DATA_FILES = {
 // stable route hashes and generated identifiers. Each entry needs its reason,
 // and an entry that stops matching the source fails the audit below.
 const NON_COPY_LITERALS = {
+  'app.js': {
+    'portátiles': 'Seeded category name used only as a lookup key; the rendered label comes from the catalog.'
+  },
   'dashboard-model.js': {
     '#/supervision/alerta/': 'Route hash prefix of the monitoring alert view; routes are stable ids.',
     '#/mantenimiento/incidente/': 'Route hash prefix of the maintenance incident view; routes are stable ids.'
@@ -61,6 +64,12 @@ const NON_COPY_LITERALS = {
   },
   'map-engine.js': {
     '-sin-sala': 'Suffix of the generated room id used when a floor has no rooms; it is never displayed.'
+  },
+  'monitoring-settings.js': {
+    'Asunción': 'Accented display name of the IANA zone America/Asuncion; the stored value keeps the ASCII zone id.',
+    'Bogotá': 'Accented display name of the IANA zone America/Bogota; the stored value keeps the ASCII zone id.',
+    'Panamá': 'Accented display name of the IANA zone America/Panama; the stored value keeps the ASCII zone id.',
+    'Ciudad de México': 'Accented display name of the IANA zone America/Mexico_City; the stored value keeps the ASCII zone id.'
   }
 };
 

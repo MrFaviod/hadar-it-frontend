@@ -17,8 +17,8 @@ test('warranty coverage labels and save errors follow the locale', async () => {
   const engine = s.c.AssetWarrantyEngine;
   assert.ok(engine, 'the warranty engine is loaded');
 
-  assert.equal(engine.status(null, 30, '2026-09-12').label, 'Sin información');
-  assert.equal(engine.status({ until: '2026-10-12' }, 30, '2026-09-12').label, 'Próxima a vencer');
+  assert.equal(engine.status(null, 30, '2026-09-12').label, 'Sin fecha');
+  assert.equal(engine.status({ until: '2026-10-12' }, 30, '2026-09-12').label, 'Por vencer');
   assert.equal(engine.status({ until: '2026-10-13' }, 30, '2026-09-12').label, 'Vigente');
   assert.equal(engine.status({ until: '2026-09-11' }, 30, '2026-09-12').label, 'Vencida');
   assert.equal(engine.save({}, { provider: '' }).error, 'Indica el proveedor de la garantía.');
@@ -28,8 +28,8 @@ test('warranty coverage labels and save errors follow the locale', async () => {
   assert.equal(engine.status(null, 30, '2026-09-12').key, 'missing', 'the stable coverage key never changes');
 
   await switchTo(s, 'en');
-  assert.equal(engine.status(null, 30, '2026-09-12').label, 'No information');
-  assert.equal(engine.status({ until: '2026-10-12' }, 30, '2026-09-12').label, 'Expiring soon');
+  assert.equal(engine.status(null, 30, '2026-09-12').label, 'No date');
+  assert.equal(engine.status({ until: '2026-10-12' }, 30, '2026-09-12').label, 'Expiring');
   assert.equal(engine.status({ until: '2026-10-13' }, 30, '2026-09-12').label, 'Active');
   assert.equal(engine.status({ until: '2026-09-11' }, 30, '2026-09-12').label, 'Expired');
   assert.equal(engine.save({}, { provider: '' }).error, 'Enter the warranty vendor.');
@@ -39,5 +39,5 @@ test('warranty coverage labels and save errors follow the locale', async () => {
   assert.equal(engine.status(null, 30, '2026-09-12').key, 'missing', 'the stable coverage key is locale independent');
 
   await switchTo(s, 'es');
-  assert.equal(engine.status(null, 30, '2026-09-12').label, 'Sin información', 'the Spanish label returns after the switch');
+  assert.equal(engine.status(null, 30, '2026-09-12').label, 'Sin fecha', 'the Spanish label returns after the switch');
 });

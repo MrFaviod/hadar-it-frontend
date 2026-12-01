@@ -75,7 +75,7 @@ for (const [label, definition] of [
     assert.ok(result.posts.some(m=>m.type==='itsm:ready'),'ready is only protocol readiness');
     assert.equal(result.mounts,0,'rejected module never mounts');
     assert.match(result.root.innerHTML,/role="alert"/);
-    assert.match(result.root.innerHTML,locale==='en'?/render function/:/función render/);
+    assert.match(result.root.innerHTML,locale==='en'?/cannot display/:/no puede mostrar/);
     assert.doesNotMatch(result.root.innerHTML,/\{component\}/);
     assert.ok(result.posts.some(m=>m.type==='itsm:resize'&&m.height>0));
   }

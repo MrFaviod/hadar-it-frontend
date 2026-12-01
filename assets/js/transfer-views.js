@@ -1216,9 +1216,9 @@
               <div><dt>{{ $t('ui.transfer.rail.format') }}</dt><dd>{{ file ? file.format.toUpperCase() : '—' }}</dd></div>
               <div><dt>{{ $t('ui.transfer.rail.sheets') }}</dt><dd>{{ $t('ui.transfer.rail.sheets_value', { selected: selectedSheets.length, total: file ? file.sheets.length : 0 }) }}</dd></div>
               <div><dt>{{ $t('ui.transfer.rail.rows') }}</dt><dd class="mono">{{ selectedRowCount }}</dd></div>
-              <div><dt>{{ $t('ui.transfer.rail.identification') }}</dt><dd>{{ identificationLabels.join(' · ') }}</dd></div>
+              <div><dt>{{ $t('ui.transfer.rail.identification') }}</dt><dd><template v-for="(label, index) in identificationLabels" :key="label"><span class="tx-nowrap">{{ label }}</span><template v-if="index < identificationLabels.length - 1"> · </template></template></dd></div>
             </dl>
-            <div class="tx-rail__stats">
+            <div v-if="file || applied" class="tx-rail__stats">
               <div><span class="mono">{{ applied ? applied.counts.created : rowCounts.created }}</span><small>{{ $t('ui.transfer.stats.created') }}</small></div>
               <div><span class="mono">{{ applied ? applied.counts.updated : rowCounts.updated }}</span><small>{{ $t('ui.transfer.stats.updated') }}</small></div>
               <div><span class="mono">{{ applied ? applied.counts.pending : rowCounts.pending }}</span><small>{{ $t('ui.transfer.stats.pending') }}</small></div>
@@ -1334,7 +1334,8 @@
             <div class="page-head__meta" :aria-label="$t('ui.transfer.hub.summary_aria')">
               <span v-if="inventoryCountLabel" class="mono">{{ inventoryCountLabel }}</span>
               <span v-if="inventoryCountState === 'ready' && app.inventoryFiltersActive">{{ $t('ui.transfer.hub.filtered') }}</span>
-              <span>{{ $t('ui.transfer.hub.profiles', { count: profileCount, custom: customCount }) }}</span>
+              <span>{{ $t('ui.transfer.hub.profiles_only', { count: profileCount }) }}</span>
+              <span v-if="customCount">{{ $t('ui.transfer.hub.custom_count', { count: customCount }) }}</span>
             </div>
           </div>
         </header>

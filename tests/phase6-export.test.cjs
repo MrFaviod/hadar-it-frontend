@@ -61,11 +61,11 @@ test('selection export sends the server fields, exact options and the permanent 
   const blob = serverBlob();
   const calls = stubExport(c, blob);
 
-  // The incumbent catalog keeps unsupported columns visible but inert.
-  assert.equal(view.availableFields.find((field) => field.key === 'mac').supported, false);
+  // Un campo que el servidor no exporta no se ofrece como opción.
+  assert.equal(view.availableFields.some((field) => field.key === 'mac'), false);
   view.toggleField('mac');
   assert.deepEqual(plain(view.fields), ['id', 'name', 'category', 'status']);
-  assert.match(view.error, /no lo admite la exportación del servidor/);
+  assert.match(view.error, /no se puede exportar/);
 
   view.fields = ['name', 'serial', 'code'];
   assert.deepEqual(plain(view.exportFields), ['id', 'name', 'serial', 'quick_code']);
@@ -260,5 +260,5 @@ test('without assets.view the view does not reach the export endpoint', async (t
   await view.generate();
 
   assert.equal(calls.length, 0);
-  assert.match(view.error, /permiso/);
+  assert.match(view.error, /No puedes exportar activos/);
 });
